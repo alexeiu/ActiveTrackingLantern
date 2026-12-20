@@ -36,8 +36,8 @@
 #include "../include/bt_wire.h"
 #include "../include/duml.h"
 #include "../include/track_ctrl.h"
-#if STAGE == 4 && defined(RETICLE_MENU)
-#include "reticle_menu_blob.h"
+#if STAGE == 4 && defined(ACTIVE_TRACK_MENU)
+#include "active_track_menu_blob.h"
 #endif
 
 #ifndef STAGE
@@ -1073,7 +1073,7 @@ static int c2_install_hook_self(unsigned long base) {
     }
 
     /* Post-translation hook @ 0x1f7c71c: intercepts mapped Custom Key event 0x02160070
-     * (Reticle On/Off, bound to ANY button in Movie or Photo mode!) and swallows press + release
+     * (Active Track On/Off, bound to ANY button in Movie or Photo mode!) and swallows press + release
      * (0x02160070/71 -> 0x020f00bc) so it toggles in 1 click without opening the Off/On popup. */
     static const unsigned int stub[26] = {
         /* +0x00 */ 0xb941fba0U, /* ldr w0, [x29, #0x1f8] */
@@ -1170,7 +1170,7 @@ static int c2_install_hook_self(unsigned long base) {
     return 0;
 }
 
-/* Returns: 0=no event, 1=Reticle On/Off custom key pressed, -1=daemon superseded or im.elf exited */
+/* Returns: 0=no event, 1=Active Track On/Off custom key pressed, -1=daemon superseded or im.elf exited */
 static int c2_poll_state(void) {
     if (g_c2_mfd < 0 || g_appfw_base == 0) return -1;
     unsigned int d[6];
@@ -1196,19 +1196,19 @@ static int g_target_mode = TRACK_TGT_AUTO;
 static int g_speed_mode  = TRACK_SPEED_STANDARD;
 #endif
 
-#if STAGE == 4 && defined(RETICLE_MENU)
-static unsigned long g_rmenu_data_va = 0;
-static unsigned int g_rmenu_last_label = 0;
-static unsigned int g_rmenu_last_commits = 0;
-static unsigned int g_rmenu_last_commits2 = 0;
-static unsigned int g_rmenu_last_commits3 = 0;
-static int g_rmenu_onoff_req = -1; /* -1=none, 0=Off requested via menu, 1=On requested via menu */
+#if STAGE == 4 && defined(ACTIVE_TRACK_MENU)
+static unsigned long g_atmenu_data_va = 0;
+static unsigned int g_atmenu_last_label = 0;
+static unsigned int g_atmenu_last_commits = 0;
+static unsigned int g_atmenu_last_commits2 = 0;
+static unsigned int g_atmenu_last_commits3 = 0;
+static int g_atmenu_onoff_req = -1; /* -1=none, 0=Off requested via menu, 1=On requested via menu */
 
-static int rmenu_mem_rd(long fd, unsigned long va, void *buf, long len) {
+static int atmenu_mem_rd(long fd, unsigned long va, void *buf, long len) {
     return sc(NR_pread64, fd, (long)buf, len, (long)va) == len;
 }
 
-static int rmenu_mem_wr(long fd, unsigned long va, const void *buf, long len) {
+static int atmenu_mem_wr(long fd, unsigned long va, const void *buf, long len) {
     unsigned char back[32];
     if (sc(NR_pwrite64, fd, (long)buf, len, (long)va) != len) return 0;
     if (len <= (long)sizeof(back)) {
@@ -1219,52 +1219,52 @@ static int rmenu_mem_wr(long fd, unsigned long va, const void *buf, long len) {
     return 1;
 }
 
-static int rmenu_eq(const unsigned char *a, const unsigned char *b, long n) {
+static int atmenu_eq(const unsigned char *a, const unsigned char *b, long n) {
     for (long i = 0; i < n; i++) if (a[i] != b[i]) return 0;
     return 1;
 }
 
-static int rmenu_check_bytes(long fd, unsigned long va, const unsigned char *exp, long n, const char *tag) {
+static int atmenu_check_bytes(long fd, unsigned long va, const unsigned char *exp, long n, const char *tag) {
     unsigned char got[24];
-    if (n > (long)sizeof(got) || !rmenu_mem_rd(fd, va, got, n) || !rmenu_eq(got, exp, n)) {
+    if (n > (long)sizeof(got) || !atmenu_mem_rd(fd, va, got, n) || !atmenu_eq(got, exp, n)) {
         char ln[96]; long lk = 0;
-        append(ln, &lk, "rmenu: guard failed at ", 96); append(ln, &lk, tag, 96);
+        append(ln, &lk, "atmenu: guard failed at ", 96); append(ln, &lk, tag, 96);
         log_line(ln);
         return 0;
     }
     return 1;
 }
 
-static int rmenu_check_u64(long fd, unsigned long va, unsigned long exp, const char *tag) {
+static int atmenu_check_u64(long fd, unsigned long va, unsigned long exp, const char *tag) {
     unsigned long got = 0;
-    if (!rmenu_mem_rd(fd, va, &got, 8) || got != exp) {
+    if (!atmenu_mem_rd(fd, va, &got, 8) || got != exp) {
         char ln[96]; long lk = 0;
-        append(ln, &lk, "rmenu: ptr guard failed at ", 96); append(ln, &lk, tag, 96);
+        append(ln, &lk, "atmenu: ptr guard failed at ", 96); append(ln, &lk, tag, 96);
         log_line(ln);
         return 0;
     }
     return 1;
 }
 
-static unsigned long rmenu_tree_find(long fd, unsigned long container_va, int key, int exp_val) {
+static unsigned long atmenu_tree_find(long fd, unsigned long container_va, int key, int exp_val) {
     unsigned long n = 0;
-    if (!rmenu_mem_rd(fd, container_va + 0x10UL, &n, 8)) return 0;
+    if (!atmenu_mem_rd(fd, container_va + 0x10UL, &n, 8)) return 0;
     for (unsigned int steps = 0; n && steps < 64U; steps++) {
         int k = 0, v = 0;
-        if (!rmenu_mem_rd(fd, n + 0x20UL, &k, 4)) return 0;
+        if (!atmenu_mem_rd(fd, n + 0x20UL, &k, 4)) return 0;
         if (k == key) {
-            if (!rmenu_mem_rd(fd, n + 0x24UL, &v, 4)) return 0;
+            if (!atmenu_mem_rd(fd, n + 0x24UL, &v, 4)) return 0;
             return (v == exp_val) ? n : 0;
         }
         unsigned long next = 0;
-        if (!rmenu_mem_rd(fd, n + (key < k ? 0x10UL : 0x18UL), &next, 8)) return 0;
+        if (!atmenu_mem_rd(fd, n + (key < k ? 0x10UL : 0x18UL), &next, 8)) return 0;
         n = next;
     }
     return 0;
 }
 
-/* Install Menu 2 (Leaf 1016 @ 0x54e3aa8: "Reticle Speed" -> Slow / Standard / Fast) */
-static int reticle_menu2_install(long fd, unsigned long base, unsigned long code_va, int repoint_only) {
+/* Install Menu 2 (Leaf 1016 @ 0x54e3aa8: "Active Track Speed" -> Slow / Standard / Fast) */
+static int atmenu2_install(long fd, unsigned long base, unsigned long code_va, int repoint_only) {
     static const unsigned char g_zero2[2] = { 0, 0 };
     static const unsigned char g_cnt3[4]  = { 0x03, 0x00, 0x00, 0x00 };
     static const unsigned char g_set[4]   = { 0xc6, 0x07, 0x00, 0x00 };
@@ -1274,71 +1274,71 @@ static int reticle_menu2_install(long fd, unsigned long base, unsigned long code
     static const unsigned char n_one2[2]  = { 0x01, 0x00 };
 
     unsigned int ttl_hlp[4] = { 0 };
-    if (!rmenu_mem_rd(fd, base + 0x54e3aa8UL, ttl_hlp, 16) ||
+    if (!atmenu_mem_rd(fd, base + 0x54e3aa8UL, ttl_hlp, 16) ||
         !(ttl_hlp[0] == 0x0200883fU || (ttl_hlp[0] >> 24) == 1U) ||
         !(ttl_hlp[3] == 0x0200883bU || (ttl_hlp[3] >> 24) == 1U)) {
-        log_line("rmenu2: guard failed at L1016 hdr");
+        log_line("atmenu2: guard failed at L1016 hdr");
         return -1;
     }
 
     if (!repoint_only) {
         int ok = 1;
-        ok = ok && rmenu_check_bytes(fd, base + 0x54e3aeeUL, g_zero2, 2, "L1016_c13");
-        ok = ok && rmenu_check_bytes(fd, base + 0x54e3afcUL, g_cnt3,  4, "L1016_cnt3");
-        ok = ok && rmenu_check_bytes(fd, base + 0x54e3b0cUL, g_set,   4, "L1016_set");
-        ok = ok && rmenu_check_u64(fd, base + 0x54e3b00UL, base + 0x54c60f8UL, "L1016_rows");
-        ok = ok && rmenu_check_u64(fd, base + 0x54e3b20UL, base + 0x1ce1194UL, "L1016_get");
-        ok = ok && rmenu_check_u64(fd, base + 0x54e3b28UL, base + 0x1d4e8f8UL, "L1016_set_fn");
-        ok = ok && rmenu_check_u64(fd, base + 0x54e3b30UL, base + 0x1d61ba0UL, "L1016_commit");
-        ok = ok && rmenu_check_u64(fd, base + 0x54e3b50UL, base + 0x1ce10b4UL, "L1016_avail");
-        ok = ok && rmenu_check_bytes(fd, base + 0x54c60f8UL, g_r0,    4, "row3107");
-        ok = ok && rmenu_check_bytes(fd, base + 0x54c61b0UL, g_r1,    4, "row3108");
-        ok = ok && rmenu_check_bytes(fd, base + 0x54c6268UL, g_r2,    4, "row3109");
-        ok = ok && rmenu_check_bytes(fd, base + 0x54c612eUL, g_zero2, 2, "row3107_c13");
-        ok = ok && rmenu_check_bytes(fd, base + 0x54c61e6UL, g_zero2, 2, "row3108_c13");
-        ok = ok && rmenu_check_bytes(fd, base + 0x54c629eUL, g_zero2, 2, "row3109_c13");
-        ok = ok && rmenu_check_u64(fd, base + 0x54c6190UL, base + 0x1ce115cUL, "row3107_inh");
-        ok = ok && rmenu_check_u64(fd, base + 0x54c6248UL, base + 0x1ce1124UL, "row3108_inh");
-        ok = ok && rmenu_check_u64(fd, base + 0x54c6300UL, base + 0x1ce10ecUL, "row3109_inh");
+        ok = ok && atmenu_check_bytes(fd, base + 0x54e3aeeUL, g_zero2, 2, "L1016_c13");
+        ok = ok && atmenu_check_bytes(fd, base + 0x54e3afcUL, g_cnt3,  4, "L1016_cnt3");
+        ok = ok && atmenu_check_bytes(fd, base + 0x54e3b0cUL, g_set,   4, "L1016_set");
+        ok = ok && atmenu_check_u64(fd, base + 0x54e3b00UL, base + 0x54c60f8UL, "L1016_rows");
+        ok = ok && atmenu_check_u64(fd, base + 0x54e3b20UL, base + 0x1ce1194UL, "L1016_get");
+        ok = ok && atmenu_check_u64(fd, base + 0x54e3b28UL, base + 0x1d4e8f8UL, "L1016_set_fn");
+        ok = ok && atmenu_check_u64(fd, base + 0x54e3b30UL, base + 0x1d61ba0UL, "L1016_commit");
+        ok = ok && atmenu_check_u64(fd, base + 0x54e3b50UL, base + 0x1ce10b4UL, "L1016_avail");
+        ok = ok && atmenu_check_bytes(fd, base + 0x54c60f8UL, g_r0,    4, "row3107");
+        ok = ok && atmenu_check_bytes(fd, base + 0x54c61b0UL, g_r1,    4, "row3108");
+        ok = ok && atmenu_check_bytes(fd, base + 0x54c6268UL, g_r2,    4, "row3109");
+        ok = ok && atmenu_check_bytes(fd, base + 0x54c612eUL, g_zero2, 2, "row3107_c13");
+        ok = ok && atmenu_check_bytes(fd, base + 0x54c61e6UL, g_zero2, 2, "row3108_c13");
+        ok = ok && atmenu_check_bytes(fd, base + 0x54c629eUL, g_zero2, 2, "row3109_c13");
+        ok = ok && atmenu_check_u64(fd, base + 0x54c6190UL, base + 0x1ce115cUL, "row3107_inh");
+        ok = ok && atmenu_check_u64(fd, base + 0x54c6248UL, base + 0x1ce1124UL, "row3108_inh");
+        ok = ok && atmenu_check_u64(fd, base + 0x54c6300UL, base + 0x1ce10ecUL, "row3109_inh");
         if (!ok) return -2;
     }
 
-    unsigned long p_cond   = code_va + RMENU_OFF_COND;
-    unsigned long p_avail  = code_va + RMENU_OFF_AVAIL;
-    unsigned long p_get    = code_va + RMENU_OFF_SPD_GET;
-    unsigned long p_set    = code_va + RMENU_OFF_SPD_SET;
-    unsigned long p_commit = code_va + RMENU_OFF_SPD_COMMIT;
+    unsigned long p_cond   = code_va + ATMENU_OFF_COND;
+    unsigned long p_avail  = code_va + ATMENU_OFF_AVAIL;
+    unsigned long p_get    = code_va + ATMENU_OFF_SPD_GET;
+    unsigned long p_set    = code_va + ATMENU_OFF_SPD_SET;
+    unsigned long p_commit = code_va + ATMENU_OFF_SPD_COMMIT;
 
     int w = 1;
-    w = w && rmenu_mem_wr(fd, base + 0x54e3b18UL, &p_cond,   8);
-    w = w && rmenu_mem_wr(fd, base + 0x54e3b20UL, &p_get,    8);
-    w = w && rmenu_mem_wr(fd, base + 0x54e3b28UL, &p_set,    8);
-    w = w && rmenu_mem_wr(fd, base + 0x54e3b30UL, &p_commit, 8);
-    w = w && rmenu_mem_wr(fd, base + 0x54e3b50UL, &p_avail,  8);
-    w = w && rmenu_mem_wr(fd, base + 0x54c6150UL, &p_cond,   8);
-    w = w && rmenu_mem_wr(fd, base + 0x54c6208UL, &p_cond,   8);
-    w = w && rmenu_mem_wr(fd, base + 0x54c62c0UL, &p_cond,   8);
-    w = w && rmenu_mem_wr(fd, base + 0x54c6190UL, &p_avail,  8);
-    w = w && rmenu_mem_wr(fd, base + 0x54c6248UL, &p_avail,  8);
-    w = w && rmenu_mem_wr(fd, base + 0x54c6300UL, &p_avail,  8);
+    w = w && atmenu_mem_wr(fd, base + 0x54e3b18UL, &p_cond,   8);
+    w = w && atmenu_mem_wr(fd, base + 0x54e3b20UL, &p_get,    8);
+    w = w && atmenu_mem_wr(fd, base + 0x54e3b28UL, &p_set,    8);
+    w = w && atmenu_mem_wr(fd, base + 0x54e3b30UL, &p_commit, 8);
+    w = w && atmenu_mem_wr(fd, base + 0x54e3b50UL, &p_avail,  8);
+    w = w && atmenu_mem_wr(fd, base + 0x54c6150UL, &p_cond,   8);
+    w = w && atmenu_mem_wr(fd, base + 0x54c6208UL, &p_cond,   8);
+    w = w && atmenu_mem_wr(fd, base + 0x54c62c0UL, &p_cond,   8);
+    w = w && atmenu_mem_wr(fd, base + 0x54c6190UL, &p_avail,  8);
+    w = w && atmenu_mem_wr(fd, base + 0x54c6248UL, &p_avail,  8);
+    w = w && atmenu_mem_wr(fd, base + 0x54c6300UL, &p_avail,  8);
     if (!repoint_only) {
-        w = w && rmenu_mem_wr(fd, base + 0x54c612eUL, n_one2,    2);
-        w = w && rmenu_mem_wr(fd, base + 0x54c61e6UL, n_one2,    2);
-        w = w && rmenu_mem_wr(fd, base + 0x54c629eUL, n_one2,    2);
-        w = w && rmenu_mem_wr(fd, base + 0x54e3aeeUL, n_one2,    2);
+        w = w && atmenu_mem_wr(fd, base + 0x54c612eUL, n_one2,    2);
+        w = w && atmenu_mem_wr(fd, base + 0x54c61e6UL, n_one2,    2);
+        w = w && atmenu_mem_wr(fd, base + 0x54c629eUL, n_one2,    2);
+        w = w && atmenu_mem_wr(fd, base + 0x54e3aeeUL, n_one2,    2);
     }
     if (!w) {
-        log_line("rmenu2: partial write error!");
+        log_line("atmenu2: partial write error!");
         return -3;
     }
-    log_line(repoint_only ? "rmenu2: Reticle Speed repointed to v3 OK"
-                          : "rmenu2: Reticle Speed (L1016: Slow/Standard/Fast) installed OK");
+    log_line(repoint_only ? "atmenu2: Active Track Speed repointed to v3 OK"
+                          : "atmenu2: Active Track Speed (L1016: Slow/Standard/Fast) installed OK");
     return 0;
 }
 
-/* Install Menu 3 (Leaf 1014 @ 0x54eb8b0: "Reticle On/Off", Custom Key Display Option slot 5,
+/* Install Menu 3 (Leaf 1014 @ 0x54eb8b0: "Active Track On/Off", Custom Key Display Option slot 5,
  * ev_on=0x2160070, ev_off=0x2160071, bindable to ANY custom button!) */
-static int reticle_menu3_install(long fd, unsigned long base, unsigned long code_va) {
+static int atmenu3_install(long fd, unsigned long base, unsigned long code_va) {
     static const unsigned char g_zero14[14]= { 0 };
     static const unsigned char g_cnt2[4]   = { 0x02, 0x00, 0x00, 0x00 };
     static const unsigned char g_set[4]    = { 0xc4, 0x07, 0x00, 0x00 };
@@ -1349,50 +1349,50 @@ static int reticle_menu3_install(long fd, unsigned long base, unsigned long code
     static const unsigned char g_ckcnt5[4] = { 0x05, 0x00, 0x00, 0x00 };
 
     unsigned int ttl_hlp[4] = { 0 };
-    if (!rmenu_mem_rd(fd, base + 0x54eb8b0UL, ttl_hlp, 16) ||
+    if (!atmenu_mem_rd(fd, base + 0x54eb8b0UL, ttl_hlp, 16) ||
         !(ttl_hlp[0] == 0x021c63c9U || (ttl_hlp[0] >> 24) == 1U) ||
         !(ttl_hlp[3] == 0x021c63c6U || (ttl_hlp[3] >> 24) == 1U)) {
-        log_line("rmenu3: guard failed at L1014 hdr");
+        log_line("atmenu3: guard failed at L1014 hdr");
         return -1;
     }
 
     int ok = 1;
-    ok = ok && rmenu_check_bytes(fd, base + 0x54eb8c8UL, g_ev0,    8,  "L1014_ev");
-    ok = ok && rmenu_check_bytes(fd, base + 0x54eb8d4UL, g_kscr0,  4,  "L1014_kscr");
-    ok = ok && rmenu_check_bytes(fd, base + 0x54eb8f6UL, g_zero14, 2,  "L1014_c13");
-    ok = ok && rmenu_check_bytes(fd, base + 0x54eb904UL, g_cnt2,   4,  "L1014_cnt2");
-    ok = ok && rmenu_check_bytes(fd, base + 0x54eb914UL, g_set,    4,  "L1014_set");
-    ok = ok && rmenu_check_u64(fd, base + 0x54eb908UL, base + 0x54bf900UL, "L1014_rows");
-    ok = ok && rmenu_check_u64(fd, base + 0x54eb928UL, base + 0x1ce146cUL, "L1014_get");
-    ok = ok && rmenu_check_u64(fd, base + 0x54eb930UL, base + 0x1d4e710UL, "L1014_set_fn");
-    ok = ok && rmenu_check_u64(fd, base + 0x54eb938UL, base + 0x1d61b20UL, "L1014_commit");
-    ok = ok && rmenu_check_u64(fd, base + 0x54eb958UL, base + 0x1ce13c4UL, "L1014_avail");
-    ok = ok && rmenu_check_bytes(fd, base + 0x54bf900UL, g_r0,     4,  "row3098");
-    ok = ok && rmenu_check_bytes(fd, base + 0x54bf9b8UL, g_r1,     4,  "row3099");
-    ok = ok && rmenu_check_bytes(fd, base + 0x54bf936UL, g_zero14, 2,  "row3098_c13");
-    ok = ok && rmenu_check_bytes(fd, base + 0x54bf9eeUL, g_zero14, 2,  "row3099_c13");
-    ok = ok && rmenu_check_u64(fd, base + 0x54bf998UL, base + 0x1ce1434UL, "row3098_inh");
-    ok = ok && rmenu_check_u64(fd, base + 0x54bfa50UL, base + 0x1ce13fcUL, "row3099_inh");
-    ok = ok && rmenu_check_bytes(fd, base + 0x3b1a580UL, g_ckcnt5, 4,  "ck_cnt5");
-    ok = ok && rmenu_check_bytes(fd, base + 0x3b1aad4UL, g_zero14, 4,  "ck_slot5");
-    ok = ok && rmenu_check_bytes(fd, base + 0x3b1ab8eUL, g_zero14, 14, "ck_slot5_types");
+    ok = ok && atmenu_check_bytes(fd, base + 0x54eb8c8UL, g_ev0,    8,  "L1014_ev");
+    ok = ok && atmenu_check_bytes(fd, base + 0x54eb8d4UL, g_kscr0,  4,  "L1014_kscr");
+    ok = ok && atmenu_check_bytes(fd, base + 0x54eb8f6UL, g_zero14, 2,  "L1014_c13");
+    ok = ok && atmenu_check_bytes(fd, base + 0x54eb904UL, g_cnt2,   4,  "L1014_cnt2");
+    ok = ok && atmenu_check_bytes(fd, base + 0x54eb914UL, g_set,    4,  "L1014_set");
+    ok = ok && atmenu_check_u64(fd, base + 0x54eb908UL, base + 0x54bf900UL, "L1014_rows");
+    ok = ok && atmenu_check_u64(fd, base + 0x54eb928UL, base + 0x1ce146cUL, "L1014_get");
+    ok = ok && atmenu_check_u64(fd, base + 0x54eb930UL, base + 0x1d4e710UL, "L1014_set_fn");
+    ok = ok && atmenu_check_u64(fd, base + 0x54eb938UL, base + 0x1d61b20UL, "L1014_commit");
+    ok = ok && atmenu_check_u64(fd, base + 0x54eb958UL, base + 0x1ce13c4UL, "L1014_avail");
+    ok = ok && atmenu_check_bytes(fd, base + 0x54bf900UL, g_r0,     4,  "row3098");
+    ok = ok && atmenu_check_bytes(fd, base + 0x54bf9b8UL, g_r1,     4,  "row3099");
+    ok = ok && atmenu_check_bytes(fd, base + 0x54bf936UL, g_zero14, 2,  "row3098_c13");
+    ok = ok && atmenu_check_bytes(fd, base + 0x54bf9eeUL, g_zero14, 2,  "row3099_c13");
+    ok = ok && atmenu_check_u64(fd, base + 0x54bf998UL, base + 0x1ce1434UL, "row3098_inh");
+    ok = ok && atmenu_check_u64(fd, base + 0x54bfa50UL, base + 0x1ce13fcUL, "row3099_inh");
+    ok = ok && atmenu_check_bytes(fd, base + 0x3b1a580UL, g_ckcnt5, 4,  "ck_cnt5");
+    ok = ok && atmenu_check_bytes(fd, base + 0x3b1aad4UL, g_zero14, 4,  "ck_slot5");
+    ok = ok && atmenu_check_bytes(fd, base + 0x3b1ab8eUL, g_zero14, 14, "ck_slot5_types");
 
     unsigned long ev_on_node = 0, ev_off_node = 0;
     if (ok) {
-        ev_on_node  = rmenu_tree_find(fd, base + 0x75ca3d8UL, 0x02160070, 1001);
-        ev_off_node = rmenu_tree_find(fd, base + 0x75ca3d8UL, 0x02160071, 1001);
+        ev_on_node  = atmenu_tree_find(fd, base + 0x75ca3d8UL, 0x02160070, 1001);
+        ev_off_node = atmenu_tree_find(fd, base + 0x75ca3d8UL, 0x02160071, 1001);
         if (!ev_on_node || !ev_off_node) {
-            log_line("rmenu3: event tree guard failed (0x02160070/71)");
+            log_line("atmenu3: event tree guard failed (0x02160070/71)");
             ok = 0;
         }
     }
     if (!ok) return -2;
 
-    unsigned long p_cond   = code_va + RMENU_OFF_COND;
-    unsigned long p_avail  = code_va + RMENU_OFF_AVAIL;
-    unsigned long p_get    = code_va + RMENU_OFF_ONOFF_GET;
-    unsigned long p_set    = code_va + RMENU_OFF_ONOFF_SET;
-    unsigned long p_commit = code_va + RMENU_OFF_ONOFF_COMMIT;
+    unsigned long p_cond   = code_va + ATMENU_OFF_COND;
+    unsigned long p_avail  = code_va + ATMENU_OFF_AVAIL;
+    unsigned long p_get    = code_va + ATMENU_OFF_ONOFF_GET;
+    unsigned long p_set    = code_va + ATMENU_OFF_ONOFF_SET;
+    unsigned long p_commit = code_va + ATMENU_OFF_ONOFF_COMMIT;
     static const unsigned char n_one2[2]    = { 0x01, 0x00 };
     static const unsigned char n_v0[4]      = { 0x00, 0x00, 0x00, 0x00 };
     static const unsigned char n_v1[4]      = { 0x01, 0x00, 0x00, 0x00 };
@@ -1405,47 +1405,47 @@ static int reticle_menu3_install(long fd, unsigned long base, unsigned long code
     int mid_new = 1013;
 
     int w = 1;
-    w = w && rmenu_mem_wr(fd, base + 0x54eb920UL, &p_cond,   8);
-    w = w && rmenu_mem_wr(fd, base + 0x54eb928UL, &p_get,    8);
-    w = w && rmenu_mem_wr(fd, base + 0x54eb930UL, &p_set,    8);
-    w = w && rmenu_mem_wr(fd, base + 0x54eb938UL, &p_commit, 8);
-    w = w && rmenu_mem_wr(fd, base + 0x54eb958UL, &p_avail,  8);
-    w = w && rmenu_mem_wr(fd, base + 0x54bf958UL, &p_cond,   8);
-    w = w && rmenu_mem_wr(fd, base + 0x54bfa10UL, &p_cond,   8);
-    w = w && rmenu_mem_wr(fd, base + 0x54bf998UL, &p_avail,  8);
-    w = w && rmenu_mem_wr(fd, base + 0x54bfa50UL, &p_avail,  8);
-    w = w && rmenu_mem_wr(fd, base + 0x54bf960UL, n_v0,      4);
-    w = w && rmenu_mem_wr(fd, base + 0x54bfa18UL, n_v1,      4);
-    w = w && rmenu_mem_wr(fd, base + 0x54bf936UL, n_one2,    2);
-    w = w && rmenu_mem_wr(fd, base + 0x54bf9eeUL, n_one2,    2);
-    w = w && rmenu_mem_wr(fd, base + 0x54eb8c8UL, n_ev,      8);
-    w = w && rmenu_mem_wr(fd, base + 0x54eb8d4UL, n_kscr,    4);
-    w = w && rmenu_mem_wr(fd, ev_on_node  + 0x24UL, &mid_new, 4);
-    w = w && rmenu_mem_wr(fd, ev_off_node + 0x24UL, &mid_new, 4);
-    w = w && rmenu_mem_wr(fd, base + 0x54eb8f6UL, n_one2,    2);
-    w = w && rmenu_mem_wr(fd, base + 0x3b1aad4UL, n_ckidx,   4);
-    w = w && rmenu_mem_wr(fd, base + 0x3b1ab8eUL, n_cktypes, 14);
-    w = w && rmenu_mem_wr(fd, base + 0x3b1a580UL, n_ckcnt6,  4);
+    w = w && atmenu_mem_wr(fd, base + 0x54eb920UL, &p_cond,   8);
+    w = w && atmenu_mem_wr(fd, base + 0x54eb928UL, &p_get,    8);
+    w = w && atmenu_mem_wr(fd, base + 0x54eb930UL, &p_set,    8);
+    w = w && atmenu_mem_wr(fd, base + 0x54eb938UL, &p_commit, 8);
+    w = w && atmenu_mem_wr(fd, base + 0x54eb958UL, &p_avail,  8);
+    w = w && atmenu_mem_wr(fd, base + 0x54bf958UL, &p_cond,   8);
+    w = w && atmenu_mem_wr(fd, base + 0x54bfa10UL, &p_cond,   8);
+    w = w && atmenu_mem_wr(fd, base + 0x54bf998UL, &p_avail,  8);
+    w = w && atmenu_mem_wr(fd, base + 0x54bfa50UL, &p_avail,  8);
+    w = w && atmenu_mem_wr(fd, base + 0x54bf960UL, n_v0,      4);
+    w = w && atmenu_mem_wr(fd, base + 0x54bfa18UL, n_v1,      4);
+    w = w && atmenu_mem_wr(fd, base + 0x54bf936UL, n_one2,    2);
+    w = w && atmenu_mem_wr(fd, base + 0x54bf9eeUL, n_one2,    2);
+    w = w && atmenu_mem_wr(fd, base + 0x54eb8c8UL, n_ev,      8);
+    w = w && atmenu_mem_wr(fd, base + 0x54eb8d4UL, n_kscr,    4);
+    w = w && atmenu_mem_wr(fd, ev_on_node  + 0x24UL, &mid_new, 4);
+    w = w && atmenu_mem_wr(fd, ev_off_node + 0x24UL, &mid_new, 4);
+    w = w && atmenu_mem_wr(fd, base + 0x54eb8f6UL, n_one2,    2);
+    w = w && atmenu_mem_wr(fd, base + 0x3b1aad4UL, n_ckidx,   4);
+    w = w && atmenu_mem_wr(fd, base + 0x3b1ab8eUL, n_cktypes, 14);
+    w = w && atmenu_mem_wr(fd, base + 0x3b1a580UL, n_ckcnt6,  4);
     if (!w) {
-        log_line("rmenu3: partial write error!");
+        log_line("atmenu3: partial write error!");
         return -3;
     }
-    log_line("rmenu3: Reticle On/Off (L1014, Custom Key slot 5, ev=0x2160070) installed OK");
+    log_line("atmenu3: Active Track On/Off (L1014, Custom Key slot 5, ev=0x2160070) installed OK");
     return 0;
 }
 
-static int reticle_menu_install_self(unsigned long base) {
+static int atmenu_install_self(unsigned long base) {
     if (base == 0) return -1;
     long fd = sc(NR_openat, AT_FDCWD, (long)"/proc/self/mem", O_RDWR, 0);
     if (fd < 0) {
-        log_line("rmenu: open /proc/self/mem failed");
+        log_line("atmenu: open /proc/self/mem failed");
         return -2;
     }
 
     unsigned long cur_get = 0;
-    if (!rmenu_mem_rd(fd, base + 0x54e2f20UL, &cur_get, 8)) {
+    if (!atmenu_mem_rd(fd, base + 0x54e2f20UL, &cur_get, 8)) {
         sc(NR_close, fd, 0, 0, 0);
-        log_line("rmenu: cannot read leaf+0x78");
+        log_line("atmenu: cannot read leaf+0x78");
         return -3;
     }
 
@@ -1459,18 +1459,18 @@ static int reticle_menu_install_self(unsigned long base) {
         unsigned long dp = 0;
         unsigned int d0[14] = { 0 };
         if (blk != 0 &&
-            rmenu_mem_rd(fd, blk, hdr, 8) && hdr[0] == RMENU_MAGIC &&
-            rmenu_mem_rd(fd, blk + 16UL, &dp, 8) && dp != 0 &&
-            rmenu_mem_rd(fd, dp, d0, 56) && d0[0] == RMENU_MAGIC) {
-            if (hdr[1] == RMENU_VERSION) {
-                g_rmenu_data_va = dp;
+            atmenu_mem_rd(fd, blk, hdr, 8) && hdr[0] == ATMENU_MAGIC &&
+            atmenu_mem_rd(fd, blk + 16UL, &dp, 8) && dp != 0 &&
+            atmenu_mem_rd(fd, dp, d0, 56) && d0[0] == ATMENU_MAGIC) {
+            if (hdr[1] == ATMENU_VERSION) {
+                g_atmenu_data_va = dp;
                 if (d0[2] < 3U) g_target_mode = (int)d0[2];
                 if (d0[6] < 3U) g_speed_mode  = (int)d0[6];
-                g_rmenu_last_commits  = d0[5];
-                g_rmenu_last_commits2 = d0[9];
-                g_rmenu_last_commits3 = d0[13];
+                g_atmenu_last_commits  = d0[5];
+                g_atmenu_last_commits2 = d0[9];
+                g_atmenu_last_commits3 = d0[13];
                 char ln[128]; long lk = 0;
-                append(ln, &lk, "rmenu: reused v3 menu OK (tgt=", 128);
+                append(ln, &lk, "atmenu: reused v3 menu OK (tgt=", 128);
                 append_ul(ln, &lk, (unsigned long)g_target_mode, 128);
                 append(ln, &lk, " spd=", 128); append_ul(ln, &lk, (unsigned long)g_speed_mode, 128);
                 append(ln, &lk, ")", 128);
@@ -1482,15 +1482,15 @@ static int reticle_menu_install_self(unsigned long base) {
                 prev_ver = (int)hdr[1];
                 if (d0[2] < 3U) init_tgt = d0[2];
                 if (hdr[1] == 2U && d0[6] < 3U) init_spd = d0[6];
-                log_line(hdr[1] == 2U ? "rmenu: upgrading live v2 -> v3 (+ bindable Reticle On/Off)"
-                                      : "rmenu: upgrading live v1 -> v3 (Target + Speed + On/Off)");
+                log_line(hdr[1] == 2U ? "atmenu: upgrading live v2 -> v3 (+ bindable Active Track On/Off)"
+                                      : "atmenu: upgrading live v1 -> v3 (Target + Speed + On/Off)");
             } else {
-                log_line("rmenu: unknown RTMN version, aborting");
+                log_line("atmenu: unknown ATMN version, aborting");
                 sc(NR_close, fd, 0, 0, 0);
                 return -4;
             }
         } else {
-            log_line("rmenu: leaf+0x78 holds foreign pointer, aborting");
+            log_line("atmenu: leaf+0x78 holds foreign pointer, aborting");
             sc(NR_close, fd, 0, 0, 0);
             return -4;
         }
@@ -1516,38 +1516,38 @@ static int reticle_menu_install_self(unsigned long base) {
         static const unsigned char g_cnt3[4]   = { 0x03, 0x00, 0x00, 0x00 };
 
         int ok = 1;
-        ok = ok && rmenu_check_bytes(fd, base + 0x0UL,         g_elf,    8,  "elf");
-        ok = ok && rmenu_check_bytes(fd, base + 0x3ab7550UL,   g_cktab,  4,  "ck_tabs");
-        ok = ok && rmenu_check_bytes(fd, base + 0x3b1a578UL,   g_ckgrp,  8,  "ck_grp");
-        ok = ok && rmenu_check_bytes(fd, base + 0x3b1a580UL,   g_ckcnt,  4,  "ck_cnt");
-        ok = ok && rmenu_check_bytes(fd, base + 0x3b1a9c4UL,   g_zero14, 4,  "ck_slot4");
-        ok = ok && rmenu_check_bytes(fd, base + 0x3b1aa7eUL,   g_zero14, 14, "ck_types");
-        ok = ok && rmenu_check_bytes(fd, base + 0x54818c0UL,   g_r0,     4,  "row3095");
-        ok = ok && rmenu_check_bytes(fd, base + 0x5481978UL,   g_r1,     4,  "row3096");
-        ok = ok && rmenu_check_bytes(fd, base + 0x5481a30UL,   g_r2,     4,  "row3097");
-        ok = ok && rmenu_check_bytes(fd, base + 0x54818f6UL,   g_zero14, 2,  "row3095_c13");
-        ok = ok && rmenu_check_bytes(fd, base + 0x54819aeUL,   g_zero14, 2,  "row3096_c13");
-        ok = ok && rmenu_check_bytes(fd, base + 0x5481a66UL,   g_zero14, 2,  "row3097_c13");
-        ok = ok && rmenu_check_bytes(fd, base + 0x54e2ea8UL,   g_leaf0,  16, "leaf_hdr");
-        ok = ok && rmenu_check_bytes(fd, base + 0x54e2ec0UL,   g_ev0,    8,  "leaf_ev");
-        ok = ok && rmenu_check_bytes(fd, base + 0x54e2eccUL,   g_kscr0,  4,  "leaf_kscr");
-        ok = ok && rmenu_check_bytes(fd, base + 0x54e2eeeUL,   g_zero14, 2,  "leaf_c13");
-        ok = ok && rmenu_check_bytes(fd, base + 0x54e2efcUL,   g_cnt3,   4,  "leaf_cnt3");
-        ok = ok && rmenu_check_bytes(fd, base + 0x54e2f08UL,   g_leaf1,  16, "leaf_set");
-        ok = ok && rmenu_check_u64(fd, base + 0x54e2f00UL, base + 0x54818c0UL, "leaf_rows");
-        ok = ok && rmenu_check_u64(fd, base + 0x54e2f20UL, base + 0x1ce1584UL, "leaf_get");
-        ok = ok && rmenu_check_u64(fd, base + 0x54e2f28UL, base + 0x1d4e61cUL, "leaf_set_fn");
-        ok = ok && rmenu_check_u64(fd, base + 0x54e2f30UL, base + 0x1d61ae0UL, "leaf_commit");
-        ok = ok && rmenu_check_u64(fd, base + 0x54e2f50UL, base + 0x1ce14a4UL, "leaf_avail");
-        ok = ok && rmenu_check_u64(fd, base + 0x5481958UL, base + 0x1ce154cUL, "row3095_inh");
-        ok = ok && rmenu_check_u64(fd, base + 0x5481a10UL, base + 0x1ce1514UL, "row3096_inh");
-        ok = ok && rmenu_check_u64(fd, base + 0x5481ac8UL, base + 0x1ce14dcUL, "row3097_inh");
+        ok = ok && atmenu_check_bytes(fd, base + 0x0UL,         g_elf,    8,  "elf");
+        ok = ok && atmenu_check_bytes(fd, base + 0x3ab7550UL,   g_cktab,  4,  "ck_tabs");
+        ok = ok && atmenu_check_bytes(fd, base + 0x3b1a578UL,   g_ckgrp,  8,  "ck_grp");
+        ok = ok && atmenu_check_bytes(fd, base + 0x3b1a580UL,   g_ckcnt,  4,  "ck_cnt");
+        ok = ok && atmenu_check_bytes(fd, base + 0x3b1a9c4UL,   g_zero14, 4,  "ck_slot4");
+        ok = ok && atmenu_check_bytes(fd, base + 0x3b1aa7eUL,   g_zero14, 14, "ck_types");
+        ok = ok && atmenu_check_bytes(fd, base + 0x54818c0UL,   g_r0,     4,  "row3095");
+        ok = ok && atmenu_check_bytes(fd, base + 0x5481978UL,   g_r1,     4,  "row3096");
+        ok = ok && atmenu_check_bytes(fd, base + 0x5481a30UL,   g_r2,     4,  "row3097");
+        ok = ok && atmenu_check_bytes(fd, base + 0x54818f6UL,   g_zero14, 2,  "row3095_c13");
+        ok = ok && atmenu_check_bytes(fd, base + 0x54819aeUL,   g_zero14, 2,  "row3096_c13");
+        ok = ok && atmenu_check_bytes(fd, base + 0x5481a66UL,   g_zero14, 2,  "row3097_c13");
+        ok = ok && atmenu_check_bytes(fd, base + 0x54e2ea8UL,   g_leaf0,  16, "leaf_hdr");
+        ok = ok && atmenu_check_bytes(fd, base + 0x54e2ec0UL,   g_ev0,    8,  "leaf_ev");
+        ok = ok && atmenu_check_bytes(fd, base + 0x54e2eccUL,   g_kscr0,  4,  "leaf_kscr");
+        ok = ok && atmenu_check_bytes(fd, base + 0x54e2eeeUL,   g_zero14, 2,  "leaf_c13");
+        ok = ok && atmenu_check_bytes(fd, base + 0x54e2efcUL,   g_cnt3,   4,  "leaf_cnt3");
+        ok = ok && atmenu_check_bytes(fd, base + 0x54e2f08UL,   g_leaf1,  16, "leaf_set");
+        ok = ok && atmenu_check_u64(fd, base + 0x54e2f00UL, base + 0x54818c0UL, "leaf_rows");
+        ok = ok && atmenu_check_u64(fd, base + 0x54e2f20UL, base + 0x1ce1584UL, "leaf_get");
+        ok = ok && atmenu_check_u64(fd, base + 0x54e2f28UL, base + 0x1d4e61cUL, "leaf_set_fn");
+        ok = ok && atmenu_check_u64(fd, base + 0x54e2f30UL, base + 0x1d61ae0UL, "leaf_commit");
+        ok = ok && atmenu_check_u64(fd, base + 0x54e2f50UL, base + 0x1ce14a4UL, "leaf_avail");
+        ok = ok && atmenu_check_u64(fd, base + 0x5481958UL, base + 0x1ce154cUL, "row3095_inh");
+        ok = ok && atmenu_check_u64(fd, base + 0x5481a10UL, base + 0x1ce1514UL, "row3096_inh");
+        ok = ok && atmenu_check_u64(fd, base + 0x5481ac8UL, base + 0x1ce14dcUL, "row3097_inh");
 
         if (ok) {
-            node_on  = rmenu_tree_find(fd, base + 0x75ca3d8UL, 34996384, 999);
-            node_off = rmenu_tree_find(fd, base + 0x75ca3d8UL, 34996385, 999);
+            node_on  = atmenu_tree_find(fd, base + 0x75ca3d8UL, 34996384, 999);
+            node_off = atmenu_tree_find(fd, base + 0x75ca3d8UL, 34996385, 999);
             if (!node_on || !node_off) {
-                log_line("rmenu: event tree guard failed (0x75ca3d8)");
+                log_line("atmenu: event tree guard failed (0x75ca3d8)");
                 ok = 0;
             }
         }
@@ -1563,7 +1563,7 @@ static int reticle_menu_install_self(unsigned long base) {
         if ((unsigned long)code_m < 0xfffffffffffff000UL) sc(NR_munmap, code_m, 4096, 0, 0);
         if ((unsigned long)data_m < 0xfffffffffffff000UL) sc(NR_munmap, data_m, 4096, 0, 0);
         sc(NR_close, fd, 0, 0, 0);
-        log_line("rmenu: mmap code/data failed");
+        log_line("atmenu: mmap code/data failed");
         return -6;
     }
 
@@ -1572,36 +1572,36 @@ static int reticle_menu_install_self(unsigned long base) {
 
     /* Initialize RW data page (v3 layout: +0x08=target, +0x18=speed, +0x28=onoff) */
     volatile unsigned int *dp = (volatile unsigned int *)data_va;
-    dp[0]  = RMENU_MAGIC;
-    dp[1]  = RMENU_VERSION;
+    dp[0]  = ATMENU_MAGIC;
+    dp[1]  = ATMENU_VERSION;
     dp[2]  = init_tgt;
     dp[6]  = init_spd;
     dp[10] = 0U; /* Off */
 
     unsigned long hdr_ptrs[2] = { base, data_va };
-    if (sc(NR_pwrite64, fd, (long)g_rmenu_block, (long)RMENU_BLOCK_BYTES, (long)code_va) != (long)RMENU_BLOCK_BYTES ||
-        !rmenu_mem_wr(fd, code_va + 8UL, hdr_ptrs, 16)) {
+    if (sc(NR_pwrite64, fd, (long)g_atmenu_block, (long)ATMENU_BLOCK_BYTES, (long)code_va) != (long)ATMENU_BLOCK_BYTES ||
+        !atmenu_mem_wr(fd, code_va + 8UL, hdr_ptrs, 16)) {
         sc(NR_munmap, code_m, 4096, 0, 0);
         sc(NR_munmap, data_m, 4096, 0, 0);
         sc(NR_close, fd, 0, 0, 0);
-        log_line("rmenu: write code block failed");
+        log_line("atmenu: write code block failed");
         return -7;
     }
 
-    /* Menu 1 (Leaf 1013: Reticle Target) pointers */
-    unsigned long p_get    = code_va + RMENU_OFF_GET;
-    unsigned long p_set    = code_va + RMENU_OFF_SET;
-    unsigned long p_commit = code_va + RMENU_OFF_COMMIT;
-    unsigned long p_avail  = code_va + RMENU_OFF_AVAIL;
+    /* Menu 1 (Leaf 1013: Active Track Target) pointers */
+    unsigned long p_get    = code_va + ATMENU_OFF_GET;
+    unsigned long p_set    = code_va + ATMENU_OFF_SET;
+    unsigned long p_commit = code_va + ATMENU_OFF_COMMIT;
+    unsigned long p_avail  = code_va + ATMENU_OFF_AVAIL;
 
     int w_ok = 1;
-    w_ok = w_ok && rmenu_mem_wr(fd, base + 0x54e2f20UL, &p_get,    8);
-    w_ok = w_ok && rmenu_mem_wr(fd, base + 0x54e2f28UL, &p_set,    8);
-    w_ok = w_ok && rmenu_mem_wr(fd, base + 0x54e2f30UL, &p_commit, 8);
-    w_ok = w_ok && rmenu_mem_wr(fd, base + 0x54e2f50UL, &p_avail,  8);
-    w_ok = w_ok && rmenu_mem_wr(fd, base + 0x5481958UL, &p_avail,  8);
-    w_ok = w_ok && rmenu_mem_wr(fd, base + 0x5481a10UL, &p_avail,  8);
-    w_ok = w_ok && rmenu_mem_wr(fd, base + 0x5481ac8UL, &p_avail,  8);
+    w_ok = w_ok && atmenu_mem_wr(fd, base + 0x54e2f20UL, &p_get,    8);
+    w_ok = w_ok && atmenu_mem_wr(fd, base + 0x54e2f28UL, &p_set,    8);
+    w_ok = w_ok && atmenu_mem_wr(fd, base + 0x54e2f30UL, &p_commit, 8);
+    w_ok = w_ok && atmenu_mem_wr(fd, base + 0x54e2f50UL, &p_avail,  8);
+    w_ok = w_ok && atmenu_mem_wr(fd, base + 0x5481958UL, &p_avail,  8);
+    w_ok = w_ok && atmenu_mem_wr(fd, base + 0x5481a10UL, &p_avail,  8);
+    w_ok = w_ok && atmenu_mem_wr(fd, base + 0x5481ac8UL, &p_avail,  8);
 
     if (prev_ver == 0) {
         static const unsigned char n_one2[2]    = { 0x01, 0x00 };
@@ -1613,38 +1613,38 @@ static int reticle_menu_install_self(unsigned long base) {
         static const unsigned char n_ckcnt5[4]  = { 0x05, 0x00, 0x00, 0x00 };
         int mid_new = 1012;
 
-        w_ok = w_ok && rmenu_mem_wr(fd, base + 0x54818f6UL, n_one2,    2);
-        w_ok = w_ok && rmenu_mem_wr(fd, base + 0x54819aeUL, n_one2,    2);
-        w_ok = w_ok && rmenu_mem_wr(fd, base + 0x5481a66UL, n_one2,    2);
-        w_ok = w_ok && rmenu_mem_wr(fd, base + 0x54e2ec0UL, n_ev,      8);
-        w_ok = w_ok && rmenu_mem_wr(fd, base + 0x54e2eccUL, n_kscr,    4);
-        w_ok = w_ok && rmenu_mem_wr(fd, node_on  + 0x24UL,  &mid_new,  4);
-        w_ok = w_ok && rmenu_mem_wr(fd, node_off + 0x24UL,  &mid_new,  4);
-        w_ok = w_ok && rmenu_mem_wr(fd, base + 0x54e2eeeUL, n_one2,    2);
-        w_ok = w_ok && rmenu_mem_wr(fd, base + 0x3b1a9c4UL, n_ckidx,   4);
-        w_ok = w_ok && rmenu_mem_wr(fd, base + 0x3b1aa7eUL, n_cktypes, 14);
-        w_ok = w_ok && rmenu_mem_wr(fd, base + 0x3b1a580UL, n_ckcnt5,  4);
+        w_ok = w_ok && atmenu_mem_wr(fd, base + 0x54818f6UL, n_one2,    2);
+        w_ok = w_ok && atmenu_mem_wr(fd, base + 0x54819aeUL, n_one2,    2);
+        w_ok = w_ok && atmenu_mem_wr(fd, base + 0x5481a66UL, n_one2,    2);
+        w_ok = w_ok && atmenu_mem_wr(fd, base + 0x54e2ec0UL, n_ev,      8);
+        w_ok = w_ok && atmenu_mem_wr(fd, base + 0x54e2eccUL, n_kscr,    4);
+        w_ok = w_ok && atmenu_mem_wr(fd, node_on  + 0x24UL,  &mid_new,  4);
+        w_ok = w_ok && atmenu_mem_wr(fd, node_off + 0x24UL,  &mid_new,  4);
+        w_ok = w_ok && atmenu_mem_wr(fd, base + 0x54e2eeeUL, n_one2,    2);
+        w_ok = w_ok && atmenu_mem_wr(fd, base + 0x3b1a9c4UL, n_ckidx,   4);
+        w_ok = w_ok && atmenu_mem_wr(fd, base + 0x3b1aa7eUL, n_cktypes, 14);
+        w_ok = w_ok && atmenu_mem_wr(fd, base + 0x3b1a580UL, n_ckcnt5,  4);
     }
 
     if (w_ok) {
-        /* Menu 2 (Leaf 1016: Reticle Speed) */
-        (void)reticle_menu2_install(fd, base, code_va, prev_ver == 2);
-        /* Menu 3 (Leaf 1014: Reticle On/Off, Custom Key slot 5) */
-        (void)reticle_menu3_install(fd, base, code_va);
+        /* Menu 2 (Leaf 1016: Active Track Speed) */
+        (void)atmenu2_install(fd, base, code_va, prev_ver == 2);
+        /* Menu 3 (Leaf 1014: Active Track On/Off, Custom Key slot 5) */
+        (void)atmenu3_install(fd, base, code_va);
     }
 
     sc(NR_close, fd, 0, 0, 0);
     if (!w_ok) {
-        log_line("rmenu: partial write error!");
+        log_line("atmenu: partial write error!");
         return -8;
     }
 
-    g_rmenu_data_va = data_va;
+    g_atmenu_data_va = data_va;
     g_target_mode = (int)init_tgt;
     g_speed_mode  = (int)init_spd;
     {
         char ln[128]; long lk = 0;
-        append(ln, &lk, "rmenu: v3 installed OK (code=0x", 128); append_hex(ln, &lk, code_va, 1, 128);
+        append(ln, &lk, "atmenu: v3 installed OK (code=0x", 128); append_hex(ln, &lk, code_va, 1, 128);
         append(ln, &lk, " data=0x", 128); append_hex(ln, &lk, data_va, 1, 128);
         append(ln, &lk, ")", 128);
         log_line(ln);
@@ -1652,43 +1652,43 @@ static int reticle_menu_install_self(unsigned long base) {
     return 0;
 }
 
-static void rmenu_poll_mode(void) {
-    if (g_c2_mfd < 0 || g_rmenu_data_va == 0) return;
+static void atmenu_poll_mode(void) {
+    if (g_c2_mfd < 0 || g_atmenu_data_va == 0) return;
     unsigned int d[27];
-    if (sc(NR_pread64, g_c2_mfd, (long)d, 108, (long)g_rmenu_data_va) != 108) return;
-    if (d[0] != RMENU_MAGIC || d[1] != RMENU_VERSION) return;
-    if (d[14] != g_rmenu_last_label) {
-        g_rmenu_last_label = d[14];
+    if (sc(NR_pread64, g_c2_mfd, (long)d, 108, (long)g_atmenu_data_va) != 108) return;
+    if (d[0] != ATMENU_MAGIC || d[1] != ATMENU_VERSION) return;
+    if (d[14] != g_atmenu_last_label) {
+        g_atmenu_last_label = d[14];
         char ln[160]; long lk = 0;
-        append(ln, &lk, "rmenu: label_state=", 160); append_ul(ln, &lk, d[14], 160);
+        append(ln, &lk, "atmenu: label_state=", 160); append_ul(ln, &lk, d[14], 160);
         append(ln, &lk, " tgt=0x", 160); append_hex(ln, &lk, d[16], 1, 160);
         append(ln, &lk, " spd=0x", 160); append_hex(ln, &lk, d[20], 1, 160);
         append(ln, &lk, " onoff=0x", 160); append_hex(ln, &lk, d[24], 1, 160);
         log_line(ln);
     }
-    if (d[2] < 3U && ((int)d[2] != g_target_mode || d[5] != g_rmenu_last_commits)) {
+    if (d[2] < 3U && ((int)d[2] != g_target_mode || d[5] != g_atmenu_last_commits)) {
         g_target_mode = (int)d[2];
-        g_rmenu_last_commits = d[5];
+        g_atmenu_last_commits = d[5];
         char ln[128]; long lk = 0;
-        append(ln, &lk, "rmenu: target_mode=", 128); append_ul(ln, &lk, d[2], 128);
+        append(ln, &lk, "atmenu: target_mode=", 128); append_ul(ln, &lk, d[2], 128);
         append(ln, &lk, d[2] == 0U ? " (Touch+Subject)" : (d[2] == 1U ? " (Touch Only)" : " (Subject Only)"), 128);
         append(ln, &lk, " commits=", 128); append_ul(ln, &lk, d[5], 128);
         log_line(ln);
     }
-    if (d[6] < 3U && ((int)d[6] != g_speed_mode || d[9] != g_rmenu_last_commits2)) {
+    if (d[6] < 3U && ((int)d[6] != g_speed_mode || d[9] != g_atmenu_last_commits2)) {
         g_speed_mode = (int)d[6];
-        g_rmenu_last_commits2 = d[9];
+        g_atmenu_last_commits2 = d[9];
         char ln[128]; long lk = 0;
-        append(ln, &lk, "rmenu: speed_mode=", 128); append_ul(ln, &lk, d[6], 128);
+        append(ln, &lk, "atmenu: speed_mode=", 128); append_ul(ln, &lk, d[6], 128);
         append(ln, &lk, d[6] == 0U ? " (Slow)" : (d[6] == 1U ? " (Standard)" : " (Fast)"), 128);
         append(ln, &lk, " commits2=", 128); append_ul(ln, &lk, d[9], 128);
         log_line(ln);
     }
-    if (d[10] < 2U && d[13] != g_rmenu_last_commits3) {
-        g_rmenu_last_commits3 = d[13];
-        g_rmenu_onoff_req = (int)d[10];
+    if (d[10] < 2U && d[13] != g_atmenu_last_commits3) {
+        g_atmenu_last_commits3 = d[13];
+        g_atmenu_onoff_req = (int)d[10];
         char ln[128]; long lk = 0;
-        append(ln, &lk, "rmenu: onoff menu commit=", 128); append_ul(ln, &lk, d[10], 128);
+        append(ln, &lk, "atmenu: onoff menu commit=", 128); append_ul(ln, &lk, d[10], 128);
         append(ln, &lk, d[10] ? " (On)" : " (Off)", 128);
         log_line(ln);
     }
@@ -3152,8 +3152,8 @@ static void run_probe(void) {
 #ifdef C2_TOGGLE
                     if (tick_now >= c2_last_poll + 20ULL) {
                         c2_last_poll = tick_now;
-#ifdef RETICLE_MENU
-                        rmenu_poll_mode();
+#ifdef ACTIVE_TRACK_MENU
+                        atmenu_poll_mode();
                         if (g_speed_mode != applied_speed_mode) {
                             applied_speed_mode = g_speed_mode;
                             track_apply_speed_preset(&ctrl, applied_speed_mode);
@@ -3168,10 +3168,10 @@ static void run_probe(void) {
                             log_line("c2: toggle OFF requested (custom key)");
                             break;
                         }
-#ifdef RETICLE_MENU
-                        if (g_rmenu_onoff_req == 0) {
-                            g_rmenu_onoff_req = -1;
-                            log_line("rmenu: toggle OFF requested (menu)");
+#ifdef ACTIVE_TRACK_MENU
+                        if (g_atmenu_onoff_req == 0) {
+                            g_atmenu_onoff_req = -1;
+                            log_line("atmenu: toggle OFF requested (menu)");
                             break;
                         }
 #endif
@@ -3339,11 +3339,11 @@ static void c2_daemon_main(void) {
         log_line("c2: failed to open /proc/im/mem");
         return;
     }
-    log_line("c2: daemon ready (bind Reticle On/Off to any Custom Key or use Setup menu)");
+    log_line("c2: daemon ready (bind Active Track On/Off to any Custom Key or use Setup menu)");
     unsigned long long last_toggle_ms = 0;
     for (;;) {
-#ifdef RETICLE_MENU
-        rmenu_poll_mode();
+#ifdef ACTIVE_TRACK_MENU
+        atmenu_poll_mode();
 #endif
         int ev = c2_poll_state();
         if (ev < 0) {
@@ -3352,12 +3352,12 @@ static void c2_daemon_main(void) {
         }
         int start_now = 0;
         if (ev > 0) start_now = 1;
-#ifdef RETICLE_MENU
-        if (g_rmenu_onoff_req == 1) {
-            g_rmenu_onoff_req = -1;
+#ifdef ACTIVE_TRACK_MENU
+        if (g_atmenu_onoff_req == 1) {
+            g_atmenu_onoff_req = -1;
             start_now = 1;
-        } else if (g_rmenu_onoff_req == 0) {
-            g_rmenu_onoff_req = -1;
+        } else if (g_atmenu_onoff_req == 0) {
+            g_atmenu_onoff_req = -1;
         }
 #endif
         if (start_now) {
@@ -3368,9 +3368,9 @@ static void c2_daemon_main(void) {
                 run_probe();
                 last_toggle_ms = now_ms();
                 (void)c2_poll_state();
-#ifdef RETICLE_MENU
-                rmenu_poll_mode();
-                g_rmenu_onoff_req = -1;
+#ifdef ACTIVE_TRACK_MENU
+                atmenu_poll_mode();
+                g_atmenu_onoff_req = -1;
 #endif
                 log_line("c2: session ended -> idle, waiting for next toggle");
             }
@@ -3393,8 +3393,8 @@ __attribute__((constructor)) static void takeover_probe_ctor(void) {
         log_line("takeover_probe: ctor STAGE>=3 (fork)");
     }
 #if STAGE == 4 && defined(C2_TOGGLE)
-#ifdef RETICLE_MENU
-    (void)reticle_menu_install_self(g_appfw_base);
+#ifdef ACTIVE_TRACK_MENU
+    (void)atmenu_install_self(g_appfw_base);
 #endif
     if (c2_install_hook_self(g_appfw_base) == 0) {
         g_c2_hook_ok = 1;

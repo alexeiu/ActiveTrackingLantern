@@ -5,7 +5,7 @@
 #   ./build.sh                                             # takeover_probe.so, STAGE=1 (read-only)
 #   STAGE=2 ./build.sh                                     # BSA owner check + ENABLE/REGISTER + restore
 #   STAGE=3 GIMBAL_MAC=aa:bb:cc:dd:ee:ff ./build.sh        # BLE connect + optional read-only ping
-#   STAGE=4 GIMBAL_MAC=aa:bb:cc:dd:ee:ff C2_TOGGLE=1 RETICLE_MENU=1 RUN_SECONDS=1800 ./build.sh
+#   STAGE=4 GIMBAL_MAC=aa:bb:cc:dd:ee:ff C2_TOGGLE=1 ACTIVE_TRACK_MENU=1 RUN_SECONDS=1800 ./payload/build.sh
 #   ./build.sh af_inspect                                  # read-only AF/memory diagnostic probe
 set -euo pipefail
 
@@ -28,7 +28,7 @@ for var in BSA_MSGID_DEREGISTER BSA_MSGID_SEARCH BSA_MSGID_NOTIFREG BSA_MSGID_NO
   fi
 done
 
-for flag in SEND_PING TEST_GENTLE_NUDGE TEST_SWEEP SKIP_DISC SKIP_SEARCH SEARCH_FFF0_FIRST C2_TOGGLE RETICLE_MENU PORTRAIT_RIGHT_UP; do
+for flag in SEND_PING TEST_GENTLE_NUDGE TEST_SWEEP SKIP_DISC SKIP_SEARCH SEARCH_FFF0_FIRST C2_TOGGLE ACTIVE_TRACK_MENU PORTRAIT_RIGHT_UP; do
   if [ "${!flag:-0}" = "1" ]; then
     EXTRA+=("-D${flag}=1")
   fi

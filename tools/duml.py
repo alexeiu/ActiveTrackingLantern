@@ -1,6 +1,6 @@
-"""DUML frame encoder for DJI RS 3 Mini, ported 1:1 from reticle/DUML.swift.
+"""DUML frame encoder for DJI RS-series gimbals (RS 3 Mini / RS 4).
 
-Pure logic, no camera involved. Verified against the Swift self-test vector
+Pure logic, no camera involved. Verified against a known-good self-test vector
 (a frame that moved a real RS 3). Run this file to check.
 """
 import math

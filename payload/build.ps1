@@ -2,7 +2,7 @@
 #
 # Examples:
 #   .\build.ps1                                                                   # STAGE=1 read-only
-#   .\build.ps1 -Stage 4 -GimbalMac "aa:bb:cc:dd:ee:ff" -C2Toggle -ReticleMenu -RunSeconds 1800
+#   .\build.ps1 -Stage 4 -GimbalMac "aa:bb:cc:dd:ee:ff" -C2Toggle -ActiveTrackMenu -RunSeconds 1800
 #   .\build.ps1 -Target af_inspect
 param(
     [ValidateSet("probe", "af_inspect")]
@@ -11,7 +11,7 @@ param(
     [string]$GimbalMac = "",
     [int]$RunSeconds = 1800,
     [switch]$C2Toggle,
-    [switch]$ReticleMenu,
+    [switch]$ActiveTrackMenu,
     [switch]$SendPing,
     [switch]$SkipDisc
 )
@@ -43,7 +43,7 @@ try {
         }
     }
     if ($C2Toggle)    { $Flags += "-DC2_TOGGLE=1" }
-    if ($ReticleMenu) { $Flags += "-DRETICLE_MENU=1" }
+    if ($ActiveTrackMenu) { $Flags += "-DACTIVE_TRACK_MENU=1" }
     if ($SendPing)    { $Flags += "-DSEND_PING=1" }
     if ($SkipDisc)    { $Flags += "-DSKIP_DISC=1" }
 

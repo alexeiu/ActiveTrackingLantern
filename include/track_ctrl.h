@@ -16,12 +16,12 @@
 #define TRACK_Q16_CENTER   32768
 #define TRACK_WATCHDOG_MS  300ULL
 
-/* Target source filter (matches native ZV-E1 "Reticle Target" menu states 0..2) */
+/* Target source filter (matches native ZV-E1 "Active Track Target" menu states 0..2) */
 #define TRACK_TGT_AUTO        0  /* Touch + Subject (Touch priority, fallback Subject/Eye/Face) */
 #define TRACK_TGT_TOUCH_ONLY  1  /* Touch Only (AppBoard + 0x114b8 type==2) */
 #define TRACK_TGT_SUBJECT     2  /* Subject Only (AppBoard + 0x113e8) */
 
-/* Speed presets (matches native ZV-E1 "Reticle Speed" menu states 0..2) */
+/* Speed presets (matches native ZV-E1 "Active Track Speed" menu states 0..2) */
 #define TRACK_SPEED_SLOW      0  /* Cinematic: wide deadzone, gentle speed */
 #define TRACK_SPEED_STANDARD  1  /* Balanced default */
 #define TRACK_SPEED_FAST      2  /* Dynamic: tight deadzone, snappy for cars/action */
