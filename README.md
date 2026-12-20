@@ -24,13 +24,13 @@ Independent reverse-engineering findings and freestanding ARM64 proof-of-concept
 ## System Architecture
 
 ```mermaid
-flowchart LR
+flowchart TB
     subgraph ZVE1["Sony ZV-E1 (Firmware 2.02, aarch64 Linux)"]
-        UIPC_CP["/dev/uipc -> CP_Distributor\n(cmd 0x0f + 0x19 @ 20 Hz)"]
-        APPBOARD["/dev/mem AppBoard (0x410008500)\nTouch +0x114b8 | Face/Eye +0x113e8 | Orient +0x115dc"]
-        MENU["RAM-only appFw.so Hooks\nNative Menus + 1-Click Custom Key"]
-        PAYLOAD["takeover_probe.so\n(-nostdlib freestanding ARM64)\ntrack_ctrl.h @ 50 Hz + duml.h"]
-        BSA["bsa_server\n/tmp_bt/bt-daemon-socket\nOwner @ 0x5455b0 (save & restore)"]
+        UIPC_CP["/dev/uipc -> CP_Distributor<br/>cmd 0x0f + 0x19 @ 20 Hz"]
+        APPBOARD["/dev/mem AppBoard (0x410008500)<br/>Touch +0x114b8, Face/Eye +0x113e8, Orient +0x115dc"]
+        MENU["RAM-only appFw.so Hooks<br/>Native Menus + 1-Click Custom Key"]
+        PAYLOAD["takeover_probe.so (-nostdlib ARM64)<br/>track_ctrl.h @ 50 Hz + duml.h"]
+        BSA["bsa_server (/tmp_bt/bt-daemon-socket)<br/>Owner @ 0x5455b0 (save & restore)"]
 
         UIPC_CP --> APPBOARD
         APPBOARD --> PAYLOAD
@@ -38,8 +38,8 @@ flowchart LR
         PAYLOAD <--> BSA
     end
 
-    GIMBAL["DJI RS 3 Mini / RS 4\nBLE GATT 0xFFF0\nNotify 0xFFF4 | Write 0xFFF5 (DUML)"]
-    BSA <== "BLE GATT (DUML 0x04/0x0C)" ==> GIMBAL
+    GIMBAL["DJI RS 3 Mini / RS 4<br/>BLE GATT 0xFFF0 (Notify 0xFFF4, Write 0xFFF5)"]
+    BSA <-->|"BLE GATT (DUML 0x04/0x0C)"| GIMBAL
 ```
 
 ---
