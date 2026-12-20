@@ -1,0 +1,24 @@
+# Compiled binaries and build artifacts
+*.so
+*.o
+*.a
+*.exe
+*.pdb
+*.elf
+*.bin
+*.out
+*.tar
+*.tar.*
+
+# Python / OS / editor artifacts
+__pycache__/
+*.py[cod]
+.venv/
+.DS_Store
+Thumbs.db
+*.txt.bak
+
+# Secrets and private camera session dumps
+.env
+.env.*
+camera_private/

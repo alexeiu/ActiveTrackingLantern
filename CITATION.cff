@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+title: "ActiveTrackingLantern — Sony ZV-E1 Standalone AF Extraction, BSA Bluetooth Takeover & Direct DJI Gimbal Control"
+message: "If you use these findings, memory offsets, protocol specs, or code in your own research or software, please cite this repository."
+type: software
+authors:
+  - alias: alexeiu
+    website: "https://github.com/alexeiu"
+repository-code: "https://github.com/alexeiu/ActiveTrackingLantern"
+license: GPL-3.0
+version: "0.1.0"
+date-released: "2026-12-20"
+keywords:
+  - sony-zve1
+  - reverse-engineering
+  - autofocus-tracking
+  - broadcom-bsa
+  - bluetooth-le
+  - dji-duml
+  - gimbal-control
+  - aarch64

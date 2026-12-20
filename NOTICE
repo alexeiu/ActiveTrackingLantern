@@ -1,0 +1,31 @@
+ActiveTrackingLantern
+Copyright (C) 2026 alexeiu (https://github.com/alexeiu)
+
+This project is licensed under the GNU General Public License v3.0 (GPL-3.0).
+See the LICENSE file for the full license text.
+
+================================================================================
+Original Research & Code
+================================================================================
+Unless otherwise noted, all documentation, protocol specifications, C headers,
+freestanding ARM64 payloads, Python tooling, and host unit tests in this
+repository are original work by alexeiu, based on independent hardware testing
+and clean-room reverse engineering on a Sony ZV-E1 (Firmware 2.02) paired with
+DJI RS-series gimbals.
+
+================================================================================
+Prior Work & Community Acknowledgments
+================================================================================
+This research builds upon the broader Sony camera reverse-engineering ecosystem:
+
+- Sony-PMCA-RE (ma1co)
+  https://github.com/ma1co/Sony-PMCA-RE
+  Foundational Sony camera firmware and service-mode research (MIT License).
+
+- Arcane Lantern (Sony Alpha / ZV-E1 open-gate & service-mode research)
+  Service-mode USB entry / SET_FILE2 test harness ecosystem (GPL-3.0-only).
+  No proprietary Sony firmware files and no Arcane Lantern kit files are
+  redistributed in this repository.
+
+No Sony or DJI proprietary firmware, binaries, or copyrighted vendor source code
+are included in this repository.
