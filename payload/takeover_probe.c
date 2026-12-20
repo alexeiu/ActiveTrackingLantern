@@ -3,7 +3,7 @@
  * Raw aarch64 syscalls ONLY (-nostdlib -ffreestanding -fno-builtin). Zero dlopen(libbsa.so),
  * zero libpthread, zero libc — avoiding the INIT_ARRAY/librt crash seen in earlier stub runs.
  *
- * Compile-time safety stages (always start at STAGE=1!):
+ * Compile-time safety stages (always start with read-only STAGE=0 or STAGE=1!):
  *   STAGE=0          : READ-ONLY BSA INSPECTOR. Dumps /proc/net/unix BT sockets and reads
  *                      /usr/lib/libbsa.so directly on camera (pread64 ELF64 parser) to extract
  *                      exact BSA_Ble* / BSA_Mgt* UIPC msgids. Zero writes, zero radio.
@@ -114,7 +114,7 @@
 #define POLLIN       1
 #define CLOCK_MONOTONIC 1
 
-/* bsa_server fw 2.02 offsets from ARCANE_LANTERN_SUPPORT.md */
+/* bsa_server fw 2.02 offsets (see docs/bluetooth-bsa-uipc.md) */
 #define BSA_DEFAULT_BASE 0x400000UL
 #define BSA_OWNER_VA     0x5455b0UL  /* +0x5b0: flag byte, +0x5b2: u16 owner channel */
 
@@ -808,7 +808,9 @@ static void respond_cache_load(long fd, BleSessionState *st, const unsigned char
 #error "STAGE >= 3 requires -DMAC_BYTES={0xaa,0xbb,0xcc,0xdd,0xee,0xff} or -DMAC0=.. -DMAC5=.."
 #endif
 
+#if STAGE == 4
 static unsigned long long g_loop_t0_ms = 0;
+#endif
 
 #if STAGE == 4 && !defined(TEST_GENTLE_NUDGE) && !defined(TEST_SWEEP) && !defined(NO_FACE_STREAM)
 /* Standalone ZV-E1 fw 2.02 Face/Eye bounding-box stream (verified in af_inspect v228):
@@ -1017,10 +1019,12 @@ static void face_stream_shutdown(void) {
 }
 #endif
 
+#if STAGE == 4
 static unsigned int g_last_tgt_src = 0;  /* 0=none, 1=FACE, 2=EYE, 3=TOUCH_TRK */
 static unsigned int g_last_d238_t = 0;
 static int g_cur_orient = TRACK_ORIENT_PORTRAIT_RIGHT;
 static int g_orient_logged = 0;
+#endif
 
 #if STAGE == 4 && defined(C2_TOGGLE)
 #define C2_OLD_HOOK_OFF   0x1f7c61cUL
@@ -1187,8 +1191,10 @@ static int c2_poll_state(void) {
 }
 #endif
 
+#if STAGE == 4
 static int g_target_mode = TRACK_TGT_AUTO;
 static int g_speed_mode  = TRACK_SPEED_STANDARD;
+#endif
 
 #if STAGE == 4 && defined(RETICLE_MENU)
 static unsigned long g_rmenu_data_va = 0;
@@ -1938,6 +1944,46 @@ static void dump_nonzero_range(long pid, const char *tag, unsigned long base_va,
         }
     }
 }
+typedef struct {
+    long fd;
+    unsigned long str_off;
+    unsigned long str_sz;
+    char *buf;
+    unsigned long cap;
+    unsigned long win_start;
+    long win_len;
+} ElfStrWin;
+
+static void elf_strwin_init(ElfStrWin *w, long fd, unsigned long str_off, unsigned long str_sz,
+                            char *buf, unsigned long cap) {
+    w->fd = fd;
+    w->str_off = str_off;
+    w->str_sz = str_sz;
+    w->buf = buf;
+    w->cap = cap;
+    w->win_start = (unsigned long)-1;
+    w->win_len = 0;
+}
+
+static const char *elf_sym_name(ElfStrWin *w, unsigned int st_name, unsigned long min_span) {
+    if (st_name == 0 || (unsigned long)st_name >= w->str_sz) return 0;
+    unsigned long need_end = (unsigned long)st_name + min_span;
+    if (need_end > w->str_sz) need_end = w->str_sz;
+    if (w->win_start == (unsigned long)-1 || (unsigned long)st_name < w->win_start ||
+        need_end > w->win_start + (unsigned long)w->win_len) {
+        w->win_start = (unsigned long)st_name;
+        unsigned long avail = w->str_sz - w->win_start;
+        long to_read = (long)((avail < w->cap - 1) ? avail : (w->cap - 1));
+        w->win_len = sc(NR_pread64, w->fd, (long)w->buf, to_read, (long)(w->str_off + w->win_start));
+        if (w->win_len <= 0) {
+            w->win_start = (unsigned long)-1;
+            return 0;
+        }
+        w->buf[w->win_len] = 0;
+    }
+    return w->buf + ((unsigned long)st_name - w->win_start);
+}
+
 static void dump_gatt_diag(long bsa_pid, unsigned long owner_addr, const unsigned char mac[6]) {
     unsigned long base = owner_addr - BSA_OWNER_VA + BSA_DEFAULT_BASE;
     unsigned long delta = base - BSA_DEFAULT_BASE;
@@ -1992,8 +2038,8 @@ static void dump_gatt_diag(long bsa_pid, unsigned long owner_addr, const unsigne
                 log_line("diag: bsa_server SHT_SYMTAB absent (stripped)");
             } else {
                 static char strwin[16384];
-                unsigned long win_start = (unsigned long)-1;
-                long win_len = 0;
+                ElfStrWin sw;
+                elf_strwin_init(&sw, fd, str_off, str_sz, strwin, sizeof(strwin));
                 unsigned char syms[64 * 24];
                 int sym_logs = 0;
                 for (unsigned long so = 0; so + 24 <= sym_sz; so += sizeof(syms)) {
@@ -2004,16 +2050,9 @@ static void dump_gatt_diag(long bsa_pid, unsigned long owner_addr, const unsigne
                         unsigned int st_name = rd32u(syms + p);
                         unsigned long st_val = rd64u(syms + p + 8);
                         unsigned long st_size = rd64u(syms + p + 16);
-                        if (st_val == 0 || st_name == 0 || (unsigned long)st_name >= str_sz) continue;
-                        if (win_start == (unsigned long)-1 || (unsigned long)st_name < win_start ||
-                            (unsigned long)st_name + 64 > win_start + (unsigned long)win_len) {
-                            win_start = (unsigned long)st_name;
-                            long to_read = (long)((str_sz - win_start < sizeof(strwin) - 1) ? (str_sz - win_start) : (sizeof(strwin) - 1));
-                            win_len = sc(NR_pread64, fd, (long)strwin, to_read, (long)(str_off + win_start));
-                            if (win_len <= 0) { win_start = (unsigned long)-1; continue; }
-                            strwin[win_len] = 0;
-                        }
-                        const char *nm = strwin + ((unsigned long)st_name - win_start);
+                        if (st_val == 0) continue;
+                        const char *nm = elf_sym_name(&sw, st_name, 64);
+                        if (!nm) continue;
                         int match = contains(nm, "bsa_sv_ble_cl") ||
                                     str_eq(nm, "bta_gattc_cb") || str_eq(nm, "gatt_cb") ||
                                     str_eq(nm, "l2cb") || str_eq(nm, "btu_cb") ||
@@ -2174,8 +2213,8 @@ static void dump_elf_syms_and_code(const char *path, int is_libbsa) {
         unsigned long str_sz  = rd64u(strsh + 32);
 
         static char strwin[16384];
-        unsigned long win_start = (unsigned long)-1;
-        long win_len = 0;
+        ElfStrWin sw;
+        elf_strwin_init(&sw, fd, str_off, str_sz, strwin, sizeof(strwin));
         unsigned char syms[64 * 24];
         int sym_logs = 0;
         for (unsigned long so = 0; so + 24 <= sym_sz; so += sizeof(syms)) {
@@ -2186,16 +2225,9 @@ static void dump_elf_syms_and_code(const char *path, int is_libbsa) {
                 unsigned int st_name = rd32u(syms + p);
                 unsigned long st_val = rd64u(syms + p + 8);
                 unsigned long st_size = rd64u(syms + p + 16);
-                if (st_val == 0 || st_name == 0 || (unsigned long)st_name >= str_sz) continue;
-                if (win_start == (unsigned long)-1 || (unsigned long)st_name < win_start ||
-                    (unsigned long)st_name + 80 > win_start + (unsigned long)win_len) {
-                    win_start = (unsigned long)st_name;
-                    long to_read = (long)((str_sz - win_start < sizeof(strwin) - 1) ? (str_sz - win_start) : (sizeof(strwin) - 1));
-                    win_len = sc(NR_pread64, fd, (long)strwin, to_read, (long)(str_off + win_start));
-                    if (win_len <= 0) { win_start = (unsigned long)-1; continue; }
-                    strwin[win_len] = 0;
-                }
-                const char *nm = strwin + ((unsigned long)st_name - win_start);
+                if (st_val == 0) continue;
+                const char *nm = elf_sym_name(&sw, st_name, 80);
+                if (!nm) continue;
                 if (is_libbsa) {
                     int m = starts_with(nm, "BSA_Ble") || str_eq(nm, "bsa_send_receive_message");
                     if (m && sym_logs < 64) {
@@ -2400,8 +2432,8 @@ static void scan_target_so_syms(const char *elf_path, int include_undef, int dum
             unsigned long str_off = rd64u(strsh + 24);
             unsigned long str_sz  = rd64u(strsh + 32);
             static char strwin[65536];
-            unsigned long win_start = (unsigned long)-1;
-            long win_len = 0;
+            ElfStrWin sw;
+            elf_strwin_init(&sw, fd, str_off, str_sz, strwin, sizeof(strwin));
             unsigned char syms[64 * 24];
             for (unsigned long so = 0; so + 24 <= sym_sz && sym_logs < match_cap; so += sizeof(syms)) {
                 long want = (long)((sym_sz - so < sizeof(syms)) ? (sym_sz - so) : sizeof(syms));
@@ -2412,20 +2444,10 @@ static void scan_target_so_syms(const char *elf_path, int include_undef, int dum
                     unsigned short st_shndx = (unsigned short)((unsigned)syms[p + 6] | ((unsigned)syms[p + 7] << 8));
                     unsigned long st_val = rd64u(syms + p + 8);
                     unsigned long st_size = rd64u(syms + p + 16);
-                    if (st_name == 0 || (unsigned long)st_name >= str_sz) continue;
                     int is_undef = (st_shndx == 0 && st_val == 0);
                     if (is_undef && !include_undef) continue;
-                    unsigned long need_end = (unsigned long)st_name + 256UL;
-                    if (need_end > str_sz) need_end = str_sz;
-                    if (win_start == (unsigned long)-1 || (unsigned long)st_name < win_start ||
-                        need_end > win_start + (unsigned long)win_len) {
-                        win_start = (unsigned long)st_name;
-                        long to_read = (long)((str_sz - win_start < sizeof(strwin) - 1) ? (str_sz - win_start) : (sizeof(strwin) - 1));
-                        win_len = sc(NR_pread64, fd, (long)strwin, to_read, (long)(str_off + win_start));
-                        if (win_len <= 0) { win_start = (unsigned long)-1; continue; }
-                        strwin[win_len] = 0;
-                    }
-                    const char *nm = strwin + ((unsigned long)st_name - win_start);
+                    const char *nm = elf_sym_name(&sw, st_name, 256);
+                    if (!nm) continue;
                     int want_sym = (sym_logs < dump_all_cap) || is_af_symbol2(nm);
                     if (want_sym) {
                         char ln[256]; long lk = 0;

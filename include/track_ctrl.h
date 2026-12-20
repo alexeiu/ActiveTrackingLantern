@@ -1,6 +1,6 @@
 /* track_ctrl.h — Gimbal tracking PID/P controller + safety watchdog (pure C, no libc/libm).
  *
- * Implements the 5 safety rules from KONZEPT.md Section 4:
+ * Implements the 5 safety rules documented in docs/dji-duml-gimbal.md:
  *   1. Starts DISARMED (armed = 0): no motion commands emitted until explicitly armed.
  *   2. 300 ms watchdog: if no fresh tracking frame arrives within 300 ms, commands 0.
  *   3. No idle zero-spam: sends a zero frame ONCE when transitioning to stop, then

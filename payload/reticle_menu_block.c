@@ -15,7 +15,7 @@
  *     0 = "Off"             (row 3098, default)
  *     1 = "On"              (row 3099)
  *
- * Compiled via tools/build_reticle_menu.py into takeover/reticle_menu_blob.h.
+ * Compiled via tools/build_reticle_menu.py into payload/reticle_menu_blob.h.
  */
 typedef unsigned long u64;
 typedef unsigned int u32;

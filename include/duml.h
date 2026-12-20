@@ -1,4 +1,4 @@
-/* duml.h — DJI DUML frame encoder for RS 3 Mini (1:1 C port of duml/duml.py).
+/* duml.h — DJI DUML frame encoder for RS-series gimbals (1:1 C port of tools/duml.py).
  * Pure C, no libc/libm required (-nostdlib -ffreestanding safe). */
 #pragma once
 

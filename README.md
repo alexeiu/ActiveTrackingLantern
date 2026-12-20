@@ -126,9 +126,9 @@ python tools\build_reticle_menu.py
 
 This repository intentionally **does not redistribute** a USB service-mode loader or any proprietary Sony files. To load the compiled `takeover_probe.so` into the camera's RAM during testing, use an external Sony service-mode `SET_FILE2` harness such as Arcane Lantern's ZV-E1 test kit (see *Prior Work* below).
 
-Always progress conservatively through the compile-time safety stages:
+Always start with one of the read-only stages (`STAGE=0` or `STAGE=1`) and progress conservatively:
 - **`STAGE=0`**: Read-only BSA socket & `/usr/lib/libbsa.so` msgid inspection (zero writes, zero radio).
-- **`STAGE=1`**: Read-only check of `bsa_server @ 0x5455b0` (zero writes, zero radio).
+- **`STAGE=1`** *(default)*: Read-only check of `bsa_server @ 0x5455b0` (zero writes, zero radio).
 - **`STAGE=2`**: Temporary owner reset + `BLE_ENABLE` + `REGISTER` + clean restore (no gimbal connection).
 - **`STAGE=3`**: BLE connect + GATT service discovery (`0xFFF0`) + optional read-only battery ping (`SEND_PING=1`, no motor commands).
 - **`STAGE=4`**: Full 50 Hz standalone tracking loop with watchdog, deadzone, speed clamp, and ESTOP.

@@ -139,7 +139,7 @@ def main():
             found_map[name] = best
 
     if found_map:
-        print("\nBuild flags for takeover/build.sh:")
+        print("\nBuild flags for payload/build.sh:")
         flags = []
         mapping = {
             "BSA_BleClAppDeregister": "BSA_MSGID_DEREGISTER",
