@@ -10,6 +10,57 @@ Independent reverse-engineering findings and freestanding ARM64 proof-of-concept
 
 ---
 
+## Quickstart (Desktop Installer or 4 CLI Steps)
+
+> [!TIP]
+> **Easy Desktop Window (no terminal needed):** Double-click **`ActiveTrackInstaller.cmd`** on Windows (or run **`./tools/installer.sh`** / **`python3 tools/installer_window.py`** on Linux/macOS) to select your kit folder & Zig compiler, enter your gimbal's BLE MAC, click **Build Payload**, and click **Install on Camera (Send)**. Your settings are saved locally in `~/.active_tracking_lantern.json`.
+
+### 1. Prerequisites
+- Install **[Zig 0.13+](https://ziglang.org/download/)** (`zig` on `PATH`, or set the `ZIG` environment variable).
+- Download Arcane Lantern's **`zve1-open-gate-test`** kit separately and complete its one-time USB / Zadig setup for your OS.
+  *(This repository does not redistribute any kit or Sony files; `tools/deploy_with_kit.py` is an optional wrapper that imports your local kit via `KIT_DIR`.)*
+
+### 2. Pair Gimbal & Find Its BLE MAC
+- Pair your **DJI RS 3 Mini / RS 4** once with the Sony ZV-E1 using the camera's normal Bluetooth menu.
+- Click **`Scan Gimbal (BLE)`** in the desktop installer to detect nearby DJI gimbals automatically (uses optional `bleak` — offers 1-click install if missing), or look up the MAC via *nRF Connect* on **Android** (iOS hides raw BLE MAC addresses) or Windows Device Manager. Format: `aa:bb:cc:dd:ee:ff`.
+
+### 3. Build (1 Command)
+Replace `aa:bb:cc:dd:ee:ff` with your gimbal's BLE MAC address:
+
+**Windows (PowerShell):**
+```powershell
+.\payload\build.ps1 -Stage 4 -GimbalMac "aa:bb:cc:dd:ee:ff" -C2Toggle -ActiveTrackMenu -RunSeconds 1800
+```
+
+**Linux / macOS:**
+```bash
+STAGE=4 GIMBAL_MAC=aa:bb:cc:dd:ee:ff C2_TOGGLE=1 ACTIVE_TRACK_MENU=1 RUN_SECONDS=1800 ./payload/build.sh
+```
+
+This compiles `payload/takeover_probe.so` (`< 65,520` bytes, freestanding ARM64, RAM-only).
+
+### 4. Deploy & Use (1 Command)
+Put the camera in service mode using the kit's instructions, then deploy:
+
+**Windows (PowerShell):**
+```powershell
+$env:KIT_DIR = "C:\path\to\zve1-open-gate-test\windows"
+.\tools\deploy.ps1 send
+```
+
+**Linux / macOS:**
+```bash
+export KIT_DIR="$HOME/re/zve1-open-gate-test/macos"
+./tools/deploy.sh send
+```
+
+1. Unplug the USB cable. The camera runs **Active Track** purely in RAM.
+2. Three native English menus appear on the camera: **`Active Track Target`**, **`Active Track Speed`**, and **`Active Track On/Off`**.
+3. *(Optional)* In the Sony menu (**Setup → Display Option**), assign **`Active Track On/Off`** to a custom key (e.g. `C2`) for instant one-click toggling.
+4. *(Optional)* To read diagnostic logs after sending, replug USB and run `.\tools\deploy.ps1 poll` (or `./tools/deploy.sh poll`). Use `dry` first to verify payload size and SHA-256 without touching USB, `clear` to remove the RAM log file, or `remove` to clean up a leftover matching `libJit.so`.
+
+---
+
 ## Verified Hardware Milestones (ZV-E1 FW 2.02)
 
 | Area | Status | Summary | Reference |
@@ -66,9 +117,15 @@ flowchart TB
 │   ├── build.sh                     # Linux / macOS cross-build script (Zig)
 │   └── build.ps1                    # Windows PowerShell cross-build script (Zig)
 ├── tools/
+│   ├── installer_window.py          # Native desktop installer GUI (tkinter, stdlib only)
+│   ├── installer.sh                 # Linux / macOS launcher for installer_window.py
+│   ├── deploy_with_kit.py           # Optional wrapper importing external zve1-open-gate-test via KIT_DIR
+│   ├── deploy.ps1                   # Windows PowerShell launcher for deploy_with_kit.py
+│   ├── deploy.sh                    # Linux / macOS launcher for deploy_with_kit.py
 │   ├── build_active_track_menu.py   # Compiles active_track_menu_block.c -> active_track_menu_blob.h
 │   ├── extract_bsa_msgids.py        # Pure-Python ELF64 extractor for BSA UIPC message IDs
 │   └── duml.py                      # Python DUML reference implementation & self-test
+├── ActiveTrackInstaller.cmd         # Windows double-click launcher for the desktop installer
 ├── tests/
 │   └── test_wire_duml_track.c       # Host-side unit tests (no camera required)
 ├── LICENSE                          # GNU GPL v3.0
@@ -78,9 +135,10 @@ flowchart TB
 
 ---
 
-## Building & Testing
+<details>
+<summary><b>Advanced / Developer Debug Stages & Host Tests</b></summary>
 
-### 1. Run Host Unit Tests (No Camera Required)
+### Host Unit Tests (No Camera Required)
 
 Verifies BSA UIPC struct sizes and byte offsets against `zve1_bsa_types.h`, DUML framing/CRCs, auto-orientation mapping, target filtering, speed presets, watchdog timeout, idle silence, and ESTOP:
 
@@ -97,12 +155,15 @@ zig cc -Wall -Wextra -Werror tests/test_wire_duml_track.c -o test_wire_duml_trac
 python3 tools/duml.py
 ```
 
-### 2. Cross-Compile the ARM64 Camera Payload
+### Debug Stages (`STAGE=0..4`)
 
-Requires **Zig 0.13+** (`zig` on `PATH`, or set the `ZIG` environment variable).
 Payloads are compiled with `-nostdlib -ffreestanding -fno-builtin` so they make raw Linux `aarch64` syscalls and never link against `libc` or `libbsa.so` (staying under the 65,520-byte `SET_FILE2` size limit).
 
-**Linux / macOS:**
+- **`STAGE=0`**: Read-only BSA socket & `/usr/lib/libbsa.so` msgid inspection (zero writes, zero radio).
+- **`STAGE=1`** *(default)*: Read-only check of `bsa_server @ 0x5455b0` (zero writes, zero radio).
+- **`STAGE=2`**: Temporary owner reset + `BLE_ENABLE` + `REGISTER` + clean restore (no gimbal connection).
+- **`STAGE=3`**: BLE connect + GATT service discovery (`0xFFF0`) + optional read-only battery ping (`SEND_PING=1`, no motor commands).
+- **`STAGE=4`**: Full 50 Hz standalone tracking loop with watchdog, deadzone, speed clamp, and ESTOP.
 
 ```bash
 # Regenerate the native menu blob if you edited payload/active_track_menu_block.c
@@ -111,27 +172,14 @@ python3 tools/build_active_track_menu.py
 # Stage 1: safe read-only BSA owner inspection (default, no writes, no radio)
 ./payload/build.sh
 
-# Stage 4: full standalone tracking build (replace AA:BB:CC:DD:EE:FF with your gimbal's BLE MAC)
-STAGE=4 GIMBAL_MAC=aa:bb:cc:dd:ee:ff C2_TOGGLE=1 ACTIVE_TRACK_MENU=1 RUN_SECONDS=1800 ./payload/build.sh
+# Stage 3: BLE connect + read-only battery ping (no motor commands)
+STAGE=3 GIMBAL_MAC=aa:bb:cc:dd:ee:ff SEND_PING=1 ./payload/build.sh
+
+# Read-only AF / memory diagnostic probe
+./payload/build.sh af_inspect
 ```
 
-**Windows (PowerShell):**
-
-```powershell
-python tools\build_active_track_menu.py
-.\payload\build.ps1 -Stage 4 -GimbalMac "aa:bb:cc:dd:ee:ff" -C2Toggle -ActiveTrackMenu -RunSeconds 1800
-```
-
-### 3. Loading onto the Camera
-
-This repository intentionally **does not redistribute** a USB service-mode loader or any proprietary Sony files. To load the compiled `takeover_probe.so` into the camera's RAM during testing, use an external Sony service-mode `SET_FILE2` harness such as Arcane Lantern's ZV-E1 test kit (see *Prior Work* below).
-
-Always start with one of the read-only stages (`STAGE=0` or `STAGE=1`) and progress conservatively:
-- **`STAGE=0`**: Read-only BSA socket & `/usr/lib/libbsa.so` msgid inspection (zero writes, zero radio).
-- **`STAGE=1`** *(default)*: Read-only check of `bsa_server @ 0x5455b0` (zero writes, zero radio).
-- **`STAGE=2`**: Temporary owner reset + `BLE_ENABLE` + `REGISTER` + clean restore (no gimbal connection).
-- **`STAGE=3`**: BLE connect + GATT service discovery (`0xFFF0`) + optional read-only battery ping (`SEND_PING=1`, no motor commands).
-- **`STAGE=4`**: Full 50 Hz standalone tracking loop with watchdog, deadzone, speed clamp, and ESTOP.
+</details>
 
 ---
 

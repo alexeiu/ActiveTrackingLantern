@@ -25,7 +25,9 @@ This research builds upon the broader Sony camera reverse-engineering ecosystem:
 - Arcane Lantern (Sony Alpha / ZV-E1 open-gate & service-mode research)
   Service-mode USB entry / SET_FILE2 test harness ecosystem (GPL-3.0-only).
   No proprietary Sony firmware files and no Arcane Lantern kit files are
-  redistributed in this repository.
+  redistributed in this repository. The optional scripts in tools/
+  (installer_window.py, deploy_with_kit.py, deploy.ps1, deploy.sh) dynamically
+  invoke the user's separately downloaded zve1-open-gate-test kit via KIT_DIR.
 
 No Sony or DJI proprietary firmware, binaries, or copyrighted vendor source code
 are included in this repository.
