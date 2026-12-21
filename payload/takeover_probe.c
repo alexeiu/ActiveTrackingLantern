@@ -1099,6 +1099,7 @@ static unsigned int g_c2_gen = 0;
 static unsigned int g_c2_cnt = 0;
 static unsigned int g_c2_seen216 = 0;
 static unsigned int g_c2_ble_ev = 0;
+static int g_c2_ble_edge = 0;
 static int g_c2_hook_ok = 0;
 static long g_c2_mfd = -1;
 static long g_keep_bsa_pid = 0;
@@ -1239,9 +1240,11 @@ static int c2_poll_state(void) {
     unsigned int d[6];
     if (sc(NR_pread64, g_c2_mfd, (long)d, 24, (long)(g_appfw_base + C2_DATA_OFF)) != 24) return -1;
     if (d[2] != C2_MAGIC || d[3] != g_c2_gen) return -1;
+    g_c2_ble_edge = 0;
     if (d[5] != g_c2_seen216) {
         g_c2_seen216 = d[5];
         g_c2_ble_ev = d[4];
+        g_c2_ble_edge = 1;
     }
     if (d[0] != g_c2_cnt) {
         g_c2_cnt = d[0];
@@ -3300,14 +3303,18 @@ static void run_probe(void) {
                             break;
                         }
                         if (ev > 0 && tick_now >= c2_arm_after) {
-                            if (g_c2_ble_ev == 0x020f0052U || g_c2_ble_ev == 0x020f0053U)
+                            if (g_c2_ble_edge && (g_c2_ble_ev == 0x020f0052U || g_c2_ble_ev == 0x020f0053U))
                                 off_via_ble_custom = 1;
-                            log_line("c2: toggle OFF requested (custom key)");
+                            log_line(off_via_ble_custom ? "c2: toggle OFF requested (BLE M/C1)"
+                                                        : "c2: toggle OFF requested (custom key)");
                             break;
                         }
                         if (st.got_se_remote_off && tick_now >= c2_arm_after) {
-                            log_line("c2: toggle OFF requested (BLE remote M/C1)");
-                            if (!st.got_se_remote_rel) {
+                            log_line("c2: toggle OFF requested (BLE remote SE M/C1)");
+                            if (pulse_owner) {
+                                /* owner_ch is already Sony (0): give Sony ~180ms to receive/ACK release (01 20) */
+                                if (!st.got_se_remote_rel) sleep_ms(180);
+                            } else if (!st.got_se_remote_rel) {
                                 uipc_wait_until(fd, 250, &st, &st.got_se_remote_rel, &st.got_close);
                             }
                             break;
@@ -3340,7 +3347,7 @@ static void run_probe(void) {
                             (void)sc(NR_pwrite64, bsa_mfd, (long)my_owner, 4, (long)owner_addr);
                             st.got_write = 0;
                             uipc_send_frame_ex(fd, BSA_MSGID_WRITE, wb, wn, 0, 1);
-                            uipc_wait_until(fd, 6, &st, &st.got_write, &st.got_close);
+                            uipc_wait_until(fd, 12, &st, &st.got_write, &st.got_close);
                             (void)sc(NR_pwrite64, bsa_mfd, (long)orig_owner, 4, (long)owner_addr);
                         } else
 #endif
@@ -3385,7 +3392,7 @@ static void run_probe(void) {
                     if (off_via_ble_custom) {
                         /* Let Sony finish BLE_CUSTOM_OFF (01 20 -> 0x020f0054) before retaking owner_ch */
                         unsigned long long w0 = now_ms();
-                        while (now_ms() < w0 + 450ULL) {
+                        while (now_ms() < w0 + 300ULL) {
                             if (c2_poll_state() < 0) break;
                             if (g_c2_ble_ev == 0x020f0054U) {
                                 sleep_ms(30);
@@ -3393,6 +3400,7 @@ static void run_probe(void) {
                             }
                             sleep_ms(5);
                         }
+                        g_c2_ble_ev = 0;
                     }
                     if (bsa_mfd >= 0) {
                         if (sc(NR_pwrite64, bsa_mfd, (long)my_owner, 4, (long)owner_addr) == 4) {
@@ -3594,13 +3602,15 @@ static void c2_daemon_main(void) {
             unsigned long long now = now_ms();
             if (now >= last_toggle_ms + 300ULL) {
                 last_toggle_ms = now;
-                if (ev > 0 && (g_c2_ble_ev == 0x020f0052U || g_c2_ble_ev == 0x020f0053U)) {
+                int is_ble = (ev > 0 && g_c2_ble_edge &&
+                              (g_c2_ble_ev == 0x020f0052U || g_c2_ble_ev == 0x020f0053U));
+                if (is_ble) {
                     /* Wait for the BLE remote button release (01 20 -> 0x020f0054) BEFORE taking
                      * bsa_server owner_ch=1, so Sony finishes the key-up + ATT response cleanly
                      * instead of getting stuck in 0x020f0053 repeat mode. */
                     unsigned long long w0 = now_ms();
                     int got_rel = 0;
-                    while (now_ms() < w0 + 600ULL) {
+                    while (now_ms() < w0 + 300ULL) {
                         int pev = c2_poll_state();
                         if (pev < 0) break;
                         if (g_c2_ble_ev == 0x020f0054U) {
@@ -3610,13 +3620,15 @@ static void c2_daemon_main(void) {
                         }
                         sleep_ms(5);
                     }
+                    g_c2_ble_ev = 0;
                     char wl[96]; long wk = 0;
                     append(wl, &wk, "c2: BLE_CUSTOM release wait=", 96);
                     append_ul(wl, &wk, (unsigned long)(now_ms() - w0), 96);
                     append(wl, &wk, got_rel ? "ms (OK)" : "ms (timeout)", 96);
                     log_line(wl);
                 }
-                log_line("c2: toggle ON -> starting tracking session");
+                log_line(is_ble ? "c2: toggle ON (BLE M/C1) -> starting tracking session"
+                                : "c2: toggle ON (custom key) -> starting tracking session");
                 run_probe();
                 last_toggle_ms = now_ms();
                 (void)c2_poll_state();
