@@ -23,6 +23,7 @@ This research builds upon the broader Sony camera reverse-engineering ecosystem:
   Foundational Sony camera firmware and service-mode research (MIT License).
 
 - Arcane Lantern (Sony Alpha / ZV-E1 open-gate & service-mode research)
+  https://github.com/ArcaneLantern/zve1-open-gate-test
   Service-mode USB entry / SET_FILE2 test harness ecosystem (GPL-3.0-only).
   No proprietary Sony firmware files and no Arcane Lantern kit files are
   redistributed in this repository. The optional scripts in tools/

@@ -17,7 +17,7 @@ Independent reverse-engineering findings and freestanding ARM64 proof-of-concept
 
 ### 1. Prerequisites
 - Install **[Zig 0.13+](https://ziglang.org/download/)** (`zig` on `PATH`, or set the `ZIG` environment variable).
-- Download Arcane Lantern's **`zve1-open-gate-test`** kit separately and complete its one-time USB / Zadig setup for your OS.
+- Download Arcane Lantern's **[`zve1-open-gate-test`](https://github.com/ArcaneLantern/zve1-open-gate-test)** kit separately and complete its one-time USB / Zadig setup for your OS.
   *(This repository does not redistribute any kit or Sony files; `tools/deploy_with_kit.py` is an optional wrapper that imports your local kit via `KIT_DIR`.)*
 
 ### 2. Pair Gimbal & Find Its BLE MAC
@@ -197,7 +197,7 @@ STAGE=3 GIMBAL_MAC=aa:bb:cc:dd:ee:ff SEND_PING=1 ./payload/build.sh
 This project stands on the shoulders of open Sony camera reverse-engineering work:
 
 - **[ma1co/Sony-PMCA-RE](https://github.com/ma1co/Sony-PMCA-RE)** — Foundational Sony camera firmware, updater, and service-mode research.
-- **Arcane Lantern** — Sony Alpha / ZV-E1 service-mode (`054C:0336`, `SET_FILE2`) open-gate research and test harness ecosystem that enabled clean, flash-free RAM experiments on modern BIONZ XR bodies.
+- **[Arcane Lantern](https://github.com/ArcaneLantern/zve1-open-gate-test)** — Sony Alpha / ZV-E1 service-mode (`054C:0336`, `SET_FILE2`) open-gate research and test harness ecosystem that enabled clean, flash-free RAM experiments on modern BIONZ XR bodies.
 - **[Zig](https://ziglang.org/)** — Effortless freestanding `aarch64-linux-gnu.2.25` cross-compilation.
 
 All AF/tracking memory maps, `CP_Distributor` standalone activation sequences, Broadcom BSA UIPC protocol/teardown fixes, DJI DUML bridge, and RAM-only native Sony menu hooks documented here are independent findings by **[alexeiu](https://github.com/alexeiu)**.
