@@ -34,7 +34,7 @@ Independent reverse-engineering findings and freestanding ARM64 proof-of-concept
    - Click **`Build & Install on Camera`**. Your settings are saved locally in `~/.active_tracking_lantern.json`.
 4. **Unplug USB and shoot:**
    - Three native menus appear on the camera (**Setup → Display Option**): **`Active Track Target`**, **`Active Track Speed`**, and **`Active Track On/Off`**.
-   - *(Optional)* Assign **`Active Track On/Off`** to a custom key (e.g. `C2`) for instant one-click toggling.
+   - *(Optional)* Assign **`Active Track On/Off`** to any camera custom key (e.g. `C1`/`C2`) for instant one-click toggling — or map your **DJI RS 4 M-button** to **`C1`** on the gimbal to toggle Active Tracking wirelessly while keeping the RS 4 **Record** button live during tracking.
 
 <details>
 <summary><b>Alternative: Manual 4-Step CLI Setup</b></summary>

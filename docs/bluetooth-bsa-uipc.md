@@ -37,6 +37,7 @@ Extracted from `/usr/lib/libbsa.so` using [tools/extract_bsa_msgids.py](../tools
 | `BSA_BleClNotifRegister` | `1713` | Subscribe to GATT notifications (`0xFFF4`) |
 | `BSA_BleClNotifDeregister` | `1714` | Unsubscribe from GATT notifications |
 | `BSA_BleClCacheLoad` | `1715` | Responds to BSA GATT cache load events |
+| `BSA_BleSeSendRsp` | `1725` | Sends ATT Write Response (`614` B) for `0x46d0` (`BSA_BLE_SE_WRITE_EVT`) |
 
 Common status codes returned by `bsa_server`:
 - `0xCB`: BLE client already enabled (owned by another channel).
@@ -61,6 +62,7 @@ At boot, Sony's own Bluetooth client claims ownership (`{01, 00, 00, 00}`). Subs
 3. Temporarily write the `bsa_sv_ble_init` unowned state `{0x00, orig[1], 0xFF, 0xFF}` via `pwrite64`.
 4. Connect to `/tmp_bt/bt-daemon-socket`, send `BLE_ENABLE (1700)` and `REGISTER (1704)` — `bsa_server` assigns ownership to our socket channel.
 5. In `STAGE=4`, skip `DISC_START (200)` / `DISC_ABORT (201)` and go directly to `OPEN (1706)` (connects in ~1 ms when the gimbal is already bonded to the camera).
+6. **Time-sliced `owner_ch` write-pulse (BLE remote coexistence):** During the 50 Hz (`20 ms`) tracking loop, ownership at `0x5455b0` is returned to Sony's channel (`orig_owner`) and pulsed to our channel only for the ~1 ms around each `0xFFF5` `WRITE_NO_RSP` until both `0x86ae` ACK and `0x46c4` `WRITE_EVT` arrive. Sony therefore keeps BLE ownership ~95 % of the time so DJI RS 4 **Record**, **M-button (C1)**, **AF-ON**, and **Shutter** continue to work natively during Active Tracking. If an ATT Write Request (`0x46d0`) happens to land during a 1 ms write pulse, `BSA_BleSeSendRsp (1725)` acknowledges it immediately so the gimbal's BLE remote client never stalls.
 
 ---
 

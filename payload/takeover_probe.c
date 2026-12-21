@@ -67,6 +67,9 @@
 #ifndef BSA_MSGID_CACHE_LOAD
 #define BSA_MSGID_CACHE_LOAD 1715
 #endif
+#ifndef BSA_MSGID_SE_SEND_RSP
+#define BSA_MSGID_SE_SEND_RSP 1725
+#endif
 
 /* Linux aarch64 syscall numbers */
 #define NR_ioctl            29
@@ -477,12 +480,21 @@ typedef struct {
     int got_cache_save;
     int got_notifreg_ack;
     int got_notifdereg_ack;
+    int got_write_ack;
+    unsigned short write_ack_status;
     int got_write;
     unsigned short write_status;
     int got_notif;
     int got_close;
     int got_se_close;
     int got_se_open;
+    int pending_se_rsp;
+    unsigned short se_conn_id;
+    unsigned int se_trans_id;
+    unsigned short se_handle;
+    unsigned short se_offset;
+    int got_se_remote_off;
+    int got_se_remote_rel;
     int got_disc_cmpl;
     int disc_count;
     int target_disc_hits;
@@ -623,6 +635,10 @@ static void parse_uipc_stream(const unsigned char *buf, long n, BleSessionState 
         if (fid == 0x46c3 && plen >= 2 && !st->quiet_loop) {
             log_bytes("[read_evt] ", pay, plen > 48 ? 48 : plen);
         }
+        if (fid == 0x86ae && plen >= 2) {
+            st->got_write_ack = 1;
+            st->write_ack_status = rd16u(pay);
+        }
         if (fid == 0x46c4 && plen >= 2) {
             /* Wire layout verified live: pay[0..1]=conn_id (e.g. 0x000a), pay[2..3]=status (0=OK) */
             st->write_status = (plen >= 4) ? rd16u(pay + 2) : rd16u(pay);
@@ -632,6 +648,29 @@ static void parse_uipc_stream(const unsigned char *buf, long n, BleSessionState 
         if (fid == 0x46c2 || fid == 8) st->got_close = 1;
         if (fid == 0x46d2) st->got_se_close = 1;
         if (fid == 0x46d1) st->got_se_open = 1;
+        if (fid == 0x46d0 && plen >= 22) {
+            unsigned int tid = (unsigned int)pay[8] | ((unsigned int)pay[9] << 8) |
+                               ((unsigned int)pay[10] << 16) | ((unsigned int)pay[11] << 24);
+            unsigned short cid = rd16u(pay + 12);
+            unsigned short hdl = rd16u(pay + 14);
+            unsigned short ofs = rd16u(pay + 16);
+            unsigned short vlen = rd16u(pay + 18);
+            st->se_conn_id = cid;
+            st->se_trans_id = tid;
+            st->se_handle = hdl;
+            st->se_offset = ofs;
+            st->pending_se_rsp = 1;
+            if (st->quiet_loop && vlen >= 2 && (long)(20 + vlen) <= plen) {
+                unsigned short lim = vlen > 16 ? 16 : vlen;
+                for (unsigned short j = 0; j + 1 < lim; j += 2) {
+                    if (pay[20 + j] == 0x01) {
+                        unsigned char code = pay[20 + j + 1];
+                        if (code == 0x21) st->got_se_remote_off = 1;
+                        else if (code == 0x20) st->got_se_remote_rel = 1;
+                    }
+                }
+            }
+        }
         if (fid == 0x46c8 && plen >= 0x56) {
             unsigned short nlen = rd16u(pay + 0x54);
             if ((long)nlen > plen - 0x56) nlen = (unsigned short)(plen - 0x56);
@@ -693,7 +732,7 @@ static void parse_uipc_stream(const unsigned char *buf, long n, BleSessionState 
 }
 
 static long uipc_send_frame_ex(long fd, unsigned msgid, const unsigned char *body, long bn, const char *label, int quiet) {
-    unsigned char msg[384];
+    unsigned char msg[700];
     if (bn < 0 || bn + 4 > (long)sizeof(msg)) return -1;
     long n = bt_bsa_frame(msg, msgid, body, bn);
     if (!quiet) {
@@ -701,6 +740,24 @@ static long uipc_send_frame_ex(long fd, unsigned msgid, const unsigned char *bod
         log_bytes("[tx] ", msg, n);
     }
     return sc(NR_write, fd, (long)msg, n, 0);
+}
+
+static void uipc_flush_se_rsp(long fd, BleSessionState *st) {
+    if (!st->pending_se_rsp) return;
+    st->pending_se_rsp = 0;
+    unsigned char rb[614];
+    for (int i = 0; i < 614; i++) rb[i] = 0;
+    rb[0] = (unsigned char)(st->se_conn_id & 0xFF);
+    rb[1] = (unsigned char)((st->se_conn_id >> 8) & 0xFF);
+    rb[2] = (unsigned char)(st->se_trans_id & 0xFF);
+    rb[3] = (unsigned char)((st->se_trans_id >> 8) & 0xFF);
+    rb[4] = 0; /* GATT_SUCCESS */
+    rb[5] = 0;
+    rb[6] = (unsigned char)(st->se_handle & 0xFF);
+    rb[7] = (unsigned char)((st->se_handle >> 8) & 0xFF);
+    rb[8] = (unsigned char)(st->se_offset & 0xFF);
+    rb[9] = (unsigned char)((st->se_offset >> 8) & 0xFF);
+    uipc_send_frame_ex(fd, BSA_MSGID_SE_SEND_RSP, rb, 614, 0, 1);
 }
 
 static long uipc_send_frame(long fd, unsigned msgid, const unsigned char *body, long bn, const char *label) {
@@ -725,6 +782,7 @@ static void uipc_wait_until(long fd, int timeout_ms, BleSessionState *st,
         long got = sc(NR_read, fd, (long)rbuf, sizeof rbuf, 0);
         if (got <= 0) break;
         parse_uipc_stream(rbuf, got, st);
+        uipc_flush_se_rsp(fd, st);
     }
 }
 
@@ -1040,6 +1098,7 @@ static int g_orient_logged = 0;
 static unsigned int g_c2_gen = 0;
 static unsigned int g_c2_cnt = 0;
 static unsigned int g_c2_seen216 = 0;
+static unsigned int g_c2_ble_ev = 0;
 static int g_c2_hook_ok = 0;
 static long g_c2_mfd = -1;
 static long g_keep_bsa_pid = 0;
@@ -1073,35 +1132,39 @@ static int c2_install_hook_self(unsigned long base) {
     }
 
     /* Post-translation hook @ 0x1f7c71c: intercepts mapped Custom Key event 0x02160070
-     * (Active Track On/Off, bound to ANY button in Movie or Photo mode!) and swallows press + release
-     * (0x02160070/71 -> 0x020f00bc) so it toggles in 1 click without opening the Off/On popup. */
-    static const unsigned int stub[26] = {
+     * (Active Track On/Off, bound to ANY button in Movie or Photo mode!) AND Sony BLE
+     * remote C1 (EVENT_INPUT_KEY_BLUETOOTH_LOWENERGY_CUSTOM_ON = 0x020f0052, repeat 0x53,
+     * off 0x54). Swallows press + repeat + release (-> 0x020f00bc) for instant 1-click toggle. */
+    static const unsigned int stub[29] = {
         /* +0x00 */ 0xb941fba0U, /* ldr w0, [x29, #0x1f8] */
-        /* +0x04 */ 0x52800e11U, /* movz w17, #0x0070 */
-        /* +0x08 */ 0x72a042d1U, /* movk w17, #0x0216, lsl #16 */
-        /* +0x0c */ 0x6b11001fU, /* cmp w0, w17 */
-        /* +0x10 */ 0x54000161U, /* b.ne check_rel */
-        /* +0x14 */ 0x10000370U, /* adr x16, data_p */
-        /* +0x18 */ 0xb9400211U, /* ldr w17, [x16] */
-        /* +0x1c */ 0x11000631U, /* add w17, w17, #1 */
-        /* +0x20 */ 0xb9000211U, /* str w17, [x16] */
-        /* +0x24 */ 0xb9400611U, /* ldr w17, [x16, #4] */
-        /* +0x28 */ 0x340001f1U, /* cbz w17, back_720 */
-        /* +0x2c */ 0x52801780U, /* movz w0, #0x00bc */
-        /* +0x30 */ 0x72a041e0U, /* movk w0, #0x020f, lsl #16 */
-        /* +0x34 */ 0xb901fba0U, /* str w0, [x29, #0x1f8] */
-        /* +0x38 */ 0x1400000bU, /* b back_720 */
-        /* +0x3c */ 0x52800e31U, /* check_rel: movz w17, #0x0071 */
-        /* +0x40 */ 0x72a042d1U, /* movk w17, #0x0216, lsl #16 */
-        /* +0x44 */ 0x6b11001fU, /* cmp w0, w17 */
-        /* +0x48 */ 0x540000e1U, /* b.ne back_720 */
-        /* +0x4c */ 0x100001b0U, /* adr x16, data_p */
-        /* +0x50 */ 0xb9400611U, /* ldr w17, [x16, #4] */
-        /* +0x54 */ 0x34000091U, /* cbz w17, back_720 */
-        /* +0x58 */ 0x52801780U, /* movz w0, #0x00bc */
-        /* +0x5c */ 0x72a041e0U, /* movk w0, #0x020f, lsl #16 */
-        /* +0x60 */ 0xb901fba0U, /* str w0, [x29, #0x1f8] */
-        /* +0x64 */ 0x141e96afU, /* back_720: b 0x1f7c720 */
+        /* +0x04 */ 0x100003f0U, /* adr x16, data_p */
+        /* +0x08 */ 0x52800e11U, /* movz w17, #0x0070 */
+        /* +0x0c */ 0x72a042d1U, /* movk w17, #0x0216, lsl #16 */
+        /* +0x10 */ 0x4b110011U, /* sub w17, w0, w17 */
+        /* +0x14 */ 0x340001f1U, /* cbz w17, on_press */
+        /* +0x18 */ 0x7100063fU, /* cmp w17, #1 */
+        /* +0x1c */ 0x54000200U, /* b.eq on_rel */
+        /* +0x20 */ 0x52800a51U, /* movz w17, #0x0052 */
+        /* +0x24 */ 0x72a041f1U, /* movk w17, #0x020f, lsl #16 */
+        /* +0x28 */ 0x4b110011U, /* sub w17, w0, w17 */
+        /* +0x2c */ 0x71000a3fU, /* cmp w17, #2 */
+        /* +0x30 */ 0x54000208U, /* b.hi back_720 */
+        /* +0x34 */ 0xb9001200U, /* str w0, [x16, #16] */
+        /* +0x38 */ 0xb9401611U, /* ldr w17, [x16, #20] */
+        /* +0x3c */ 0x11000631U, /* add w17, w17, #1 */
+        /* +0x40 */ 0xb9001611U, /* str w17, [x16, #20] */
+        /* +0x44 */ 0x12001c11U, /* and w17, w0, #0xff */
+        /* +0x48 */ 0x71014a3fU, /* cmp w17, #0x52 */
+        /* +0x4c */ 0x54000081U, /* b.ne on_rel */
+        /* +0x50 */ 0xb9400211U, /* on_press: ldr w17, [x16] */
+        /* +0x54 */ 0x11000631U, /* add w17, w17, #1 */
+        /* +0x58 */ 0xb9000211U, /* str w17, [x16] */
+        /* +0x5c */ 0xb9400611U, /* on_rel: ldr w17, [x16, #4] */
+        /* +0x60 */ 0x34000091U, /* cbz w17, back_720 */
+        /* +0x64 */ 0x52801780U, /* movz w0, #0x00bc */
+        /* +0x68 */ 0x72a041e0U, /* movk w0, #0x020f, lsl #16 */
+        /* +0x6c */ 0xb901fba0U, /* str w0, [x29, #0x1f8] */
+        /* +0x70 */ 0x141e96acU, /* back_720: b 0x1f7c720 */
     };
 
     if (sc(NR_mprotect, (long)((base + C2_CAVE_OFF) & ~0xfffUL), 4096,
@@ -1170,7 +1233,7 @@ static int c2_install_hook_self(unsigned long base) {
     return 0;
 }
 
-/* Returns: 0=no event, 1=Active Track On/Off custom key pressed, -1=daemon superseded or im.elf exited */
+/* Returns: 0=no event, 1=Active Track On/Off custom key or BLE remote C1 pressed, -1=superseded/exited */
 static int c2_poll_state(void) {
     if (g_c2_mfd < 0 || g_appfw_base == 0) return -1;
     unsigned int d[6];
@@ -1178,10 +1241,7 @@ static int c2_poll_state(void) {
     if (d[2] != C2_MAGIC || d[3] != g_c2_gen) return -1;
     if (d[5] != g_c2_seen216) {
         g_c2_seen216 = d[5];
-        char ln[96]; long lk = 0;
-        append(ln, &lk, "c2: saw 0x0216xxxx ev=0x", 96); append_hex(ln, &lk, d[4], 8, 96);
-        append(ln, &lk, " cnt=", 96); append_ul(ln, &lk, d[5], 96);
-        log_line(ln);
+        g_c2_ble_ev = d[4];
     }
     if (d[0] != g_c2_cnt) {
         g_c2_cnt = d[0];
@@ -2805,10 +2865,15 @@ static void run_probe(void) {
                 const unsigned char cccd[2] = { 0x01, 0x00 };
                 unsigned char wb[244];
                 long wn = bt_body_write_descr(wb, st.conn_id, 0xFFF0, 0xFFF4, 0x2902, 2, cccd, 2);
+                st.got_write_ack = 0;
+                st.write_ack_status = 0xFFFF;
                 st.got_write = 0;
                 st.write_status = 0xFFFF;
                 uipc_send_frame(fd, BSA_MSGID_WRITE, wb, wn, "fast-resume: WRITE CCCD 0x2902={01,00}");
-                uipc_wait_until(fd, 900, &st, &st.got_write, &st.got_close);
+                uipc_wait_until(fd, 150, &st, &st.got_write_ack, &st.got_close);
+                if (st.got_write_ack && st.write_ack_status == 0 && !st.got_close && !st.got_write) {
+                    uipc_wait_until(fd, 800, &st, &st.got_write, &st.got_close);
+                }
             }
             if (st.got_write && st.write_status == 0 && !st.got_close) {
                 fast_resumed = 1;
@@ -2844,7 +2909,7 @@ static void run_probe(void) {
                         unsigned char cb[2];
                         long cn = bt_body_close(cb, old_cid);
                         uipc_send_frame(fd, 1708, cb, cn, "fast-resume: CLOSE stale (1708)");
-                        uipc_drain(fd, 200, &st);
+                        uipc_drain(fd, 100, &st);
                     }
                 }
 #ifdef BSA_MSGID_DEREGISTER
@@ -2853,7 +2918,7 @@ static void run_probe(void) {
                     long dn = bt_body_deregister(db, old_cif);
                     st.got_se_open = 0;
                     uipc_send_frame(fd, BSA_MSGID_DEREGISTER, db, dn, "fast-resume: DEREGISTER stale");
-                    uipc_wait_until(fd, 800, &st, &st.got_se_open, 0);
+                    uipc_wait_until(fd, 500, &st, &st.got_se_open, 0);
                     if (st.got_se_open) {
                         uipc_drain(fd, 80, &st);
                         log_line("fast-resume: absorbed RS4 auto-reconnect (0x46d1)");
@@ -3156,7 +3221,9 @@ static void run_probe(void) {
                 TrackCtrl ctrl;
                 track_init(&ctrl);
                 track_apply_speed_preset(&ctrl, g_speed_mode);
+#if defined(C2_TOGGLE) && defined(ACTIVE_TRACK_MENU)
                 int applied_speed_mode = g_speed_mode;
+#endif
 #ifndef INVERT_YAW
 #define INVERT_YAW 0
 #endif
@@ -3182,9 +3249,36 @@ static void run_probe(void) {
                     append(el, &ek, "ms)", 96);
                     log_line(el);
                 }
+#if STAGE == 4 && defined(C2_TOGGLE)
+                /* Time-slice owner_ch: keep Sony (orig_owner) as BLE owner ~95% of each 20ms tick
+                 * so RS-4 Record, M/C1, AF-ON, and Shutter all work 100% natively during tracking.
+                 * Pulse owner_ch -> my_owner for ~1ms around each 0xFFF5 WRITE_NO_RSP until both
+                 * 0x86ae ACK and 0x46c4 WRITE_EVT arrive on our socket, then immediately hand back. */
+                unsigned char my_owner[4] = { 0 };
+                long bsa_mfd = -1;
+                int pulse_owner = 0;
+                if (owner_taken && mem_read(bsa_pid, owner_addr, my_owner, 4) == 0) {
+                    char bp[64]; long bk = 0;
+                    append(bp, &bk, "/proc/", 64); append_ul(bp, &bk, (unsigned long)bsa_pid, 64); append(bp, &bk, "/mem", 64);
+                    bsa_mfd = sc(NR_openat, AT_FDCWD, (long)bp, O_RDWR, 0);
+                    if (bsa_mfd >= 0) {
+                        if (sc(NR_pwrite64, bsa_mfd, (long)orig_owner, 4, (long)owner_addr) == 4) {
+                            owner_taken = 0;
+                            pulse_owner = 1;
+                            log_line("stage4: owner_ch write-pulse active (Sony keeps BLE remote live!)");
+                        } else {
+                            sc(NR_close, bsa_mfd, 0, 0, 0);
+                            bsa_mfd = -1;
+                        }
+                    }
+                }
+                int off_via_ble_custom = 0;
+#endif
 #ifdef C2_TOGGLE
                 unsigned long long c2_arm_after = g_loop_t0_ms + 250ULL;
                 unsigned long long c2_last_poll = 0;
+                st.got_se_remote_off = 0;
+                st.got_se_remote_rel = 0;
 #endif
                 while (!st.got_close && now_ms() < loop_end) {
                     unsigned long long tick_now = now_ms();
@@ -3206,7 +3300,16 @@ static void run_probe(void) {
                             break;
                         }
                         if (ev > 0 && tick_now >= c2_arm_after) {
+                            if (g_c2_ble_ev == 0x020f0052U || g_c2_ble_ev == 0x020f0053U)
+                                off_via_ble_custom = 1;
                             log_line("c2: toggle OFF requested (custom key)");
+                            break;
+                        }
+                        if (st.got_se_remote_off && tick_now >= c2_arm_after) {
+                            log_line("c2: toggle OFF requested (BLE remote M/C1)");
+                            if (!st.got_se_remote_rel) {
+                                uipc_wait_until(fd, 250, &st, &st.got_se_remote_rel, &st.got_close);
+                            }
                             break;
                         }
 #ifdef ACTIVE_TRACK_MENU
@@ -3232,7 +3335,18 @@ static void run_probe(void) {
 #define WRITE_TYPE 1
 #endif
                         long wn = bt_body_write(wb, st.conn_id, 0xFFF0, 0xFFF5, WRITE_TYPE, duml, (unsigned)dl);
-                        uipc_send_frame_ex(fd, BSA_MSGID_WRITE, wb, wn, 0, 1);
+#if STAGE == 4 && defined(C2_TOGGLE)
+                        if (pulse_owner && bsa_mfd >= 0) {
+                            (void)sc(NR_pwrite64, bsa_mfd, (long)my_owner, 4, (long)owner_addr);
+                            st.got_write = 0;
+                            uipc_send_frame_ex(fd, BSA_MSGID_WRITE, wb, wn, 0, 1);
+                            uipc_wait_until(fd, 6, &st, &st.got_write, &st.got_close);
+                            (void)sc(NR_pwrite64, bsa_mfd, (long)orig_owner, 4, (long)owner_addr);
+                        } else
+#endif
+                        {
+                            uipc_send_frame_ex(fd, BSA_MSGID_WRITE, wb, wn, 0, 1);
+                        }
                         tx_cmds++;
                     }
                     int changed = (out.send != prev_send) ||
@@ -3266,6 +3380,29 @@ static void run_probe(void) {
                     if (now_ms() > next_tick + 100ULL) next_tick = now_ms();
                 }
                 st.quiet_loop = 0;
+#if STAGE == 4 && defined(C2_TOGGLE)
+                if (pulse_owner) {
+                    if (off_via_ble_custom) {
+                        /* Let Sony finish BLE_CUSTOM_OFF (01 20 -> 0x020f0054) before retaking owner_ch */
+                        unsigned long long w0 = now_ms();
+                        while (now_ms() < w0 + 450ULL) {
+                            if (c2_poll_state() < 0) break;
+                            if (g_c2_ble_ev == 0x020f0054U) {
+                                sleep_ms(30);
+                                break;
+                            }
+                            sleep_ms(5);
+                        }
+                    }
+                    if (bsa_mfd >= 0) {
+                        if (sc(NR_pwrite64, bsa_mfd, (long)my_owner, 4, (long)owner_addr) == 4) {
+                            owner_taken = 1;
+                        }
+                        sc(NR_close, bsa_mfd, 0, 0, 0);
+                        bsa_mfd = -1;
+                    }
+                }
+#endif
                 {
                     char sl[160]; long sk = 0;
                     append(sl, &sk, "stage4: summary ticks=", 160); append_ul(sl, &sk, ticks, 160);
@@ -3377,6 +3514,51 @@ static void run_probe(void) {
 }
 
 #if STAGE == 4 && defined(C2_TOGGLE)
+static void release_kept_gatt(void) {
+    if (g_keep_client_if == 0) return;
+    long bsa_pid = find_bsa_pid();
+    if (bsa_pid <= 0 || bsa_pid != g_keep_bsa_pid) {
+        g_keep_bsa_pid = 0; g_keep_client_if = 0; g_keep_conn_id = 0xFFFF;
+        return;
+    }
+    unsigned long owner_addr = 0;
+    if (verify_bsa_target_addr(bsa_pid, &owner_addr) < 0) {
+        g_keep_bsa_pid = 0; g_keep_client_if = 0; g_keep_conn_id = 0xFFFF;
+        return;
+    }
+    long fd = uipc_connect();
+    if (fd < 0) {
+        g_keep_bsa_pid = 0; g_keep_client_if = 0; g_keep_conn_id = 0xFFFF;
+        return;
+    }
+    BleSessionState st;
+    for (unsigned long i = 0; i < sizeof(st); i++) ((unsigned char *)&st)[i] = 0;
+    unsigned char orig_owner[4] = {0};
+    int owner_taken = 0;
+    if (send_enable_only(fd, bsa_pid, owner_addr, orig_owner, &owner_taken, &st) == 0) {
+        if (g_keep_conn_id != 0xFFFF) {
+            unsigned char cb[2];
+            long cn = bt_body_close(cb, g_keep_conn_id);
+            uipc_send_frame(fd, 1708, cb, cn, "idle-exit: CLOSE kept (1708)");
+            uipc_drain(fd, 200, &st);
+        }
+#ifdef BSA_MSGID_DEREGISTER
+        unsigned char db[1];
+        long dn = bt_body_deregister(db, g_keep_client_if);
+        st.got_se_open = 0;
+        uipc_send_frame(fd, BSA_MSGID_DEREGISTER, db, dn, "idle-exit: DEREGISTER kept");
+        uipc_wait_until(fd, 800, &st, &st.got_se_open, 0);
+        if (st.got_se_open) uipc_drain(fd, 80, &st);
+#endif
+    }
+    if (owner_taken) {
+        restore_owner(bsa_pid, owner_addr, orig_owner);
+        sleep_ms(20);
+    }
+    sc(NR_close, fd, 0, 0, 0);
+    g_keep_bsa_pid = 0; g_keep_client_if = 0; g_keep_conn_id = 0xFFFF;
+}
+
 static void c2_daemon_main(void) {
     g_t0_ms = now_ms();
     char mp[48]; long mk = 0;
@@ -3394,6 +3576,7 @@ static void c2_daemon_main(void) {
 #endif
         int ev = c2_poll_state();
         if (ev < 0) {
+            release_kept_gatt();
             log_line("c2: daemon exiting (superseded or im.elf gone)");
             break;
         }
@@ -3411,6 +3594,28 @@ static void c2_daemon_main(void) {
             unsigned long long now = now_ms();
             if (now >= last_toggle_ms + 300ULL) {
                 last_toggle_ms = now;
+                if (ev > 0 && (g_c2_ble_ev == 0x020f0052U || g_c2_ble_ev == 0x020f0053U)) {
+                    /* Wait for the BLE remote button release (01 20 -> 0x020f0054) BEFORE taking
+                     * bsa_server owner_ch=1, so Sony finishes the key-up + ATT response cleanly
+                     * instead of getting stuck in 0x020f0053 repeat mode. */
+                    unsigned long long w0 = now_ms();
+                    int got_rel = 0;
+                    while (now_ms() < w0 + 600ULL) {
+                        int pev = c2_poll_state();
+                        if (pev < 0) break;
+                        if (g_c2_ble_ev == 0x020f0054U) {
+                            got_rel = 1;
+                            sleep_ms(30);
+                            break;
+                        }
+                        sleep_ms(5);
+                    }
+                    char wl[96]; long wk = 0;
+                    append(wl, &wk, "c2: BLE_CUSTOM release wait=", 96);
+                    append_ul(wl, &wk, (unsigned long)(now_ms() - w0), 96);
+                    append(wl, &wk, got_rel ? "ms (OK)" : "ms (timeout)", 96);
+                    log_line(wl);
+                }
                 log_line("c2: toggle ON -> starting tracking session");
                 run_probe();
                 last_toggle_ms = now_ms();

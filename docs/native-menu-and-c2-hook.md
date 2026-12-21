@@ -34,11 +34,12 @@ Instead of hijacking a hardcoded physical button (like `C2`), the v3 hook interc
 - **Hook site:** `appFw.so + 0x1f7c71c`
   - Stock instruction: `ldr w0, [x29, #0x1f8]` (`0xb941fba0`)
   - Patched branch: `b 0x17d6c00` (`0x17e16939`)
-- **Code cave:** `.rela.dyn` cave at `appFw.so + 0x17d6c00` (26 ARM64 instructions)
-- **Shared state:** `appFw.so + 0x17d6c80` → `{ toggle_cnt, swallow_flag, magic = 0x43325452, generation }`
+- **Code cave:** `.rela.dyn` cave at `appFw.so + 0x17d6c00` (29 ARM64 instructions)
+- **Shared state:** `appFw.so + 0x17d6c80` → `{ toggle_cnt, swallow_flag, magic = 0x43325452, generation, last_ble_ev, ble_ev_cnt }`
 - **Behavior:**
   - When the user binds **`Active Track On/Off`** to *any* custom button in Sony's normal Custom Key menu and presses it, Sony translates the physical button into event **`0x02160070`**.
-  - The stub catches `0x02160070`, increments `toggle_cnt`, and replaces both `w0` and `[x29, #0x1f8]` with `0x020f00bc` (`EVENT_FUNC_CUSTOM_NOT_SET_ON`) so tracking toggles instantaneously (`< 0.5 s`) with **no `Off / On` popup dialog**.
-  - Also swallows the matching key-release event (`0x02160071`).
-  - The `generation` counter cleanly shuts down any previous background daemon instance when a newer payload is loaded.
+  - Also intercepts Sony's BLE remote `C1` event (**`0x020f0052`** `EVENT_INPUT_KEY_BLUETOOTH_LOWENERGY_CUSTOM_ON`, repeat `0x020f0053`, release `0x020f0054`) so a **DJI RS 4 M-button** mapped to `C1` toggles Active Tracking ON/OFF wirelessly in 1 click.
+  - The stub catches `0x02160070` and `0x020f0052`, increments `toggle_cnt`, and replaces both `w0` and `[x29, #0x1f8]` with `0x020f00bc` (`EVENT_FUNC_CUSTOM_NOT_SET_ON`) so tracking toggles instantaneously with **no `Off / On` popup dialog**.
+  - Swallows matching repeat and key-release events (`0x02160071`, `0x020f0053`, `0x020f0054`), and waits briefly for `0x020f0054` before taking `bsa_server` ownership so Sony's BLE remote state machine never gets stuck in repeat mode.
+  - The `generation` counter cleanly shuts down any previous background daemon instance (and releases any kept idle GATT `client_if`) when a newer payload is loaded.
   - Any legacy entry hook at `0x1f7c61c` is automatically restored to its stock `0xd11203ff` instruction, leaving `C2` completely free if unbound.
