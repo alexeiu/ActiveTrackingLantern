@@ -4,6 +4,14 @@
 
 Independent reverse-engineering findings and freestanding ARM64 proof-of-concept code enabling a **Sony ZV-E1 (Firmware 2.02)** to extract live standalone Touch/Face/Eye autofocus coordinates directly from camera memory and steer a **DJI RS-series gimbal (RS 3 Mini / RS 4)** over its built-in Bluetooth subsystem — **with no smartphone, no ESP32, no Wi-Fi, and no USB cable during operation**.
 
+<p>
+  <a href="https://github.com/alexeiu/ActiveTrackingLantern/archive/refs/heads/main.zip"><img src="https://img.shields.io/badge/Download_Code-ZIP-2ea44f?style=for-the-badge&logo=github" alt="Download ActiveTrackingLantern ZIP"></a>
+  <a href="https://ziglang.org/download/"><img src="https://img.shields.io/badge/Prereq_1-Zig_Compiler-f7a41d?style=for-the-badge&logo=zig&logoColor=white" alt="Download Zig Compiler"></a>
+  <a href="https://github.com/ArcaneLantern/zve1-open-gate-test"><img src="https://img.shields.io/badge/Prereq_2-Open_Gate_Kit-0969da?style=for-the-badge&logo=github" alt="Get Open Gate Test Kit"></a>
+</p>
+
+*One-click ZIP download: extract the folder and double-click `ActiveTrackInstaller.cmd` on Windows (or run `./tools/installer.sh` on Linux/macOS). Plain link: [Download main.zip](https://github.com/alexeiu/ActiveTrackingLantern/archive/refs/heads/main.zip).*
+
 > [!WARNING]
 > **Research & Educational Use Only — Hardware Risk**
 > All memory offsets, UIPC commands, and RAM patches in this repository were verified exclusively on a **Sony ZV-E1 running Firmware 2.02**. Offsets will differ on other camera models or firmware versions. While the payload operates purely in RAM (no flash/firmware writes), incorrect memory or IPC calls can crash or reboot the camera, and active gimbal motor commands can move attached hardware unexpectedly. Use strictly at your own risk.
