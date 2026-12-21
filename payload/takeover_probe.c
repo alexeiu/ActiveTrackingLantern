@@ -2773,6 +2773,9 @@ static void run_probe(void) {
 
     unsigned char orig_owner[4] = {0};
     int owner_taken = 0;
+#if STAGE == 4 && defined(C2_TOGGLE)
+    int was_superseded = 0;
+#endif
     BleSessionState st;
     for (unsigned long i = 0; i < sizeof(st); i++) ((unsigned char *)&st)[i] = 0;
     st.conn_id = 0xFFFF;
@@ -2805,7 +2808,7 @@ static void run_probe(void) {
                 st.got_write = 0;
                 st.write_status = 0xFFFF;
                 uipc_send_frame(fd, BSA_MSGID_WRITE, wb, wn, "fast-resume: WRITE CCCD 0x2902={01,00}");
-                uipc_wait_until(fd, 600, &st, &st.got_write, &st.got_close);
+                uipc_wait_until(fd, 900, &st, &st.got_write, &st.got_close);
             }
             if (st.got_write && st.write_status == 0 && !st.got_close) {
                 fast_resumed = 1;
@@ -2815,8 +2818,12 @@ static void run_probe(void) {
                 append(fl, &fk, "fast-resume: stale (gw=", 96); append_sl(fl, &fk, st.got_write, 96);
                 append(fl, &fk, " ws=0x", 96); append_hex(fl, &fk, st.write_status, 4, 96);
                 append(fl, &fk, " cl=", 96); append_sl(fl, &fk, st.got_close, 96);
-                append(fl, &fk, ") -> fresh connect", 96);
+                append(fl, &fk, ") -> deregister & fresh connect", 96);
                 log_line(fl);
+                unsigned char old_cif = g_keep_client_if;
+                unsigned short old_cid = g_keep_conn_id;
+                int was_closed = st.got_close;
+
                 g_keep_bsa_pid = 0;
                 g_keep_client_if = 0;
                 g_keep_conn_id = 0xFFFF;
@@ -2824,6 +2831,39 @@ static void run_probe(void) {
                 st.got_open = 0; st.open_status = 0xFFFF; st.conn_id = 0xFFFF;
                 st.got_close = 0;
                 st.got_search_cmpl = 0; st.search_status = 0xFFFF;
+
+                /* Release the stale GATT registration before calling REGISTER(0xFE01),
+                 * otherwise bsa_server rejects every retry with GATT_ERROR (0x0085). */
+                if (!was_closed) {
+                    unsigned char ndb[64];
+                    long ndn = bt_body_notifdereg(ndb, old_cif, 0xFFF0, 0xFFF4, kmac);
+                    st.got_notifdereg_ack = 0;
+                    uipc_send_frame(fd, BSA_MSGID_NOTIFDEREG, ndb, ndn, "fast-resume: NOTIFDEREG stale");
+                    uipc_wait_until(fd, 200, &st, &st.got_notifdereg_ack, &st.got_close);
+                    if (!st.got_close && old_cid != 0xFFFF) {
+                        unsigned char cb[2];
+                        long cn = bt_body_close(cb, old_cid);
+                        uipc_send_frame(fd, 1708, cb, cn, "fast-resume: CLOSE stale (1708)");
+                        uipc_drain(fd, 200, &st);
+                    }
+                }
+#ifdef BSA_MSGID_DEREGISTER
+                if (old_cif != 0) {
+                    unsigned char db[1];
+                    long dn = bt_body_deregister(db, old_cif);
+                    st.got_se_open = 0;
+                    uipc_send_frame(fd, BSA_MSGID_DEREGISTER, db, dn, "fast-resume: DEREGISTER stale");
+                    uipc_wait_until(fd, 800, &st, &st.got_se_open, 0);
+                    if (st.got_se_open) {
+                        uipc_drain(fd, 80, &st);
+                        log_line("fast-resume: absorbed RS4 auto-reconnect (0x46d1)");
+                    }
+                }
+#endif
+                st.got_close = 0;
+                st.got_open = 0;
+                st.open_status = 0xFFFF;
+                st.conn_id = 0xFFFF;
             }
         }
 #endif
@@ -3161,6 +3201,7 @@ static void run_probe(void) {
 #endif
                         int ev = c2_poll_state();
                         if (ev < 0) {
+                            was_superseded = 1;
                             log_line("c2: superseded/exiting during tracking");
                             break;
                         }
@@ -3292,10 +3333,16 @@ static void run_probe(void) {
         {
             int keep_link = 0;
 #if STAGE == 4 && defined(C2_TOGGLE)
-            if (g_keep_conn_id != 0xFFFF && !st.got_close) {
+            if (g_keep_conn_id != 0xFFFF && !st.got_close && !was_superseded) {
                 keep_link = 1;
                 log_line("cleanup: keeping GATT client_if alive (zero RS4 disconnect!)");
             } else {
+                if (was_superseded && !st.got_close && st.conn_id != 0xFFFF) {
+                    unsigned char cb[2];
+                    long cn = bt_body_close(cb, st.conn_id);
+                    uipc_send_frame(fd, 1708, cb, cn, "cleanup: CLOSE superseded (1708)");
+                    uipc_drain(fd, 250, &st);
+                }
                 g_keep_bsa_pid = 0;
                 g_keep_client_if = 0;
                 g_keep_conn_id = 0xFFFF;
