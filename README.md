@@ -18,10 +18,26 @@ Independent reverse-engineering findings and freestanding ARM64 proof-of-concept
 
 ---
 
-## Quickstart (Desktop Installer or 4 CLI Steps)
+## Quickstart (Start Here — No Terminal Needed)
 
-> [!TIP]
-> **Easy Desktop Window (no terminal needed):** Double-click **`ActiveTrackInstaller.cmd`** on Windows (or run **`./tools/installer.sh`** / **`python3 tools/installer_window.py`** on Linux/macOS) to select your kit folder & Zig compiler, enter your gimbal's BLE MAC, click **Build Payload**, and click **Install on Camera (Send)**. Your settings are saved locally in `~/.active_tracking_lantern.json`.
+1. **Download the 3 things above** using the buttons at the top:
+   - Install **Zig 0.13+** (from `Prereq 1`).
+   - Download & extract **[`zve1-open-gate-test`](https://github.com/ArcaneLantern/zve1-open-gate-test)** (`Prereq 2`) and run its one-time setup for your OS (`.venv` + USB/Zadig driver).
+   - Click **`Download Code | ZIP`** and **extract** the `ActiveTrackingLantern-main` folder somewhere easy (like `Downloads` or `Documents`).
+2. **Open the `ActiveTrackingLantern-main` folder** and launch the installer window:
+   - **Windows:** double-click **`ActiveTrackInstaller.cmd`**
+   - **Linux / macOS:** run **`./tools/installer.sh`** (or `python3 tools/installer_window.py`)
+3. **In the installer window:**
+   - The app automatically looks for **Zig** and your **`zve1-open-gate-test`** folder (if not found, open **`▸ Advanced / Settings`** and select them once).
+   - Turn on your DJI gimbal (already paired once to the ZV-E1 via Bluetooth) and click **`Scan Gimbal (BLE)`** — or paste its BLE MAC address (`aa:bb:cc:dd:ee:ff`).
+   - Connect your **ZV-E1 (FW 2.02)** to your computer via USB and turn it on.
+   - Click **`Build & Install on Camera`**. Your settings are saved locally in `~/.active_tracking_lantern.json`.
+4. **Unplug USB and shoot:**
+   - Three native menus appear on the camera (**Setup → Display Option**): **`Active Track Target`**, **`Active Track Speed`**, and **`Active Track On/Off`**.
+   - *(Optional)* Assign **`Active Track On/Off`** to a custom key (e.g. `C2`) for instant one-click toggling.
+
+<details>
+<summary><b>Alternative: Manual 4-Step CLI Setup</b></summary>
 
 ### 1. Prerequisites
 - Install **[Zig 0.13+](https://ziglang.org/download/)** (`zig` on `PATH`, or set the `ZIG` environment variable).
@@ -30,7 +46,7 @@ Independent reverse-engineering findings and freestanding ARM64 proof-of-concept
 
 ### 2. Pair Gimbal & Find Its BLE MAC
 - Pair your **DJI RS 3 Mini / RS 4** once with the Sony ZV-E1 using the camera's normal Bluetooth menu.
-- Click **`Scan Gimbal (BLE)`** in the desktop installer to detect nearby DJI gimbals automatically (uses optional `bleak` — offers 1-click install if missing), or look up the MAC via *nRF Connect* on **Android** (iOS hides raw BLE MAC addresses) or Windows Device Manager. Format: `aa:bb:cc:dd:ee:ff`.
+- Look up the MAC via *nRF Connect* on **Android** (iOS hides raw BLE MAC addresses), Windows Device Manager, or the installer's **`Scan Gimbal (BLE)`** button. Format: `aa:bb:cc:dd:ee:ff`.
 
 ### 3. Build (1 Command)
 Replace `aa:bb:cc:dd:ee:ff` with your gimbal's BLE MAC address:
@@ -62,10 +78,9 @@ export KIT_DIR="$HOME/re/zve1-open-gate-test/macos"
 ./tools/deploy.sh send
 ```
 
-1. Unplug the USB cable. The camera runs **Active Track** purely in RAM.
-2. Three native English menus appear on the camera: **`Active Track Target`**, **`Active Track Speed`**, and **`Active Track On/Off`**.
-3. *(Optional)* In the Sony menu (**Setup → Display Option**), assign **`Active Track On/Off`** to a custom key (e.g. `C2`) for instant one-click toggling.
-4. *(Optional)* To read diagnostic logs after sending, replug USB and run `.\tools\deploy.ps1 poll` (or `./tools/deploy.sh poll`). Use `dry` first to verify payload size and SHA-256 without touching USB, `clear` to remove the RAM log file, or `remove` to clean up a leftover matching `libJit.so`.
+*(Optional)* To read diagnostic logs after sending, replug USB and run `.\tools\deploy.ps1 poll` (or `./tools/deploy.sh poll`). Use `dry` first to verify payload size and SHA-256 without touching USB, `clear` to remove the RAM log file, or `remove` to clean up a leftover matching `libJit.so`.
+
+</details>
 
 ---
 
